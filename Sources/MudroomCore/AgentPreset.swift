@@ -25,6 +25,17 @@ public struct AgentPreset: Sendable, Equatable, Identifiable, Hashable {
         self.credential = credential
     }
 
+    /// Agents that sign in through `mudroom agent login`.
+    static let loginIDs: Set<String> = ["claude", "codex", "gemini"]
+
+    /// Shown after an agent exits with an error. Mudroom doesn't read the
+    /// agent's output, so it can't tell an expired sign-in from any other
+    /// failure; it names the fix in case that was the reason.
+    public func failureHint(status: Int32) -> String? {
+        guard status != 0, Self.loginIDs.contains(id) else { return nil }
+        return "If \(name) said its sign-in expired or failed, run `mudroom agent login \(id)` and start the session again."
+    }
+
     public static let claude = AgentPreset(
         id: "claude", name: "Claude Code", command: ["claude", "--dangerously-skip-permissions"],
         credential: "ANTHROPIC_API_KEY")

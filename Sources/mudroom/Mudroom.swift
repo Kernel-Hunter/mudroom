@@ -221,7 +221,13 @@ func runAgent(_ handle: inout SessionHandle, backend: SandboxBackend, flags: Run
         print("snapshots: \(result.snapshotCount). List: mudroom snapshots \(id)")
     }
     print("\nreview: mudroom diff \(id)    apply: mudroom apply \(id) --all    drop: mudroom discard \(id)")
-    if result.status != 0 { throw ExitCode(result.status) }
+    if result.status != 0 {
+        if let preset = AgentPreset.matching(agent: handle.session.agent, command: handle.session.command),
+           let hint = preset.failureHint(status: result.status) {
+            print(hint)
+        }
+        throw ExitCode(result.status)
+    }
 }
 
 struct New: ParsableCommand {

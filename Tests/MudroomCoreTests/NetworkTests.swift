@@ -137,6 +137,9 @@ struct ConfigPathTests {
         #expect(AgentPreset.matching(agent: "Claude Code", command: [])?.id == "claude")
         #expect(AgentPreset.matching(agent: nil, command: ["/usr/bin/codex", "exec"])?.id == "codex")
         #expect(AgentPreset.matching(agent: "Custom: bash", command: ["bash"]) == nil)
+        #expect(AgentPreset.claude.failureHint(status: 1)?.contains("mudroom agent login claude") == true)
+        #expect(AgentPreset.claude.failureHint(status: 0) == nil)
+        #expect(AgentPreset.aider.failureHint(status: 1) == nil)
     }
 }
 
