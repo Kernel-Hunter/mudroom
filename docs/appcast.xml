@@ -6,6 +6,17 @@
     <description>Updates for Mudroom.app. Made by scripts/appcast.sh; edit nothing by hand, the signature covers the whole file.</description>
     <language>en</language>
     <item>
+      <title>Mudroom 0.7.1</title>
+      <pubDate>Mon, 30 Nov 2026 14:24:36 GMT</pubDate>
+      <sparkle:version>172</sparkle:version>
+      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://github.com/Kernel-Hunter/mudroom/releases/tag/v0.7.1</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[**Full Changelog**: https://github.com/Kernel-Hunter/mudroom/compare/v0.7.0...v0.7.1]]></description>
+      <enclosure url="https://github.com/Kernel-Hunter/mudroom/releases/download/v0.7.1/Mudroom-0.7.1.zip" length="4684118" type="application/octet-stream" sparkle:edSignature="b7ltCFIbTEOw+kgoOw+HdPcCQikZlpG+tCevm+oC64p4LUsRyvhz4g6hraKIs6AGMO7azqDqdMn4sGPDSVpcCw=="/>
+    </item>
+    <item>
       <title>Mudroom 0.7.0</title>
       <pubDate>Sun, 01 Nov 2026 16:07:22 GMT</pubDate>
       <sparkle:version>165</sparkle:version>
@@ -39,6 +50,6 @@
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: Jom3iNRJbYOTaxrDKkjZHpKskHpoO/WWWzZyv7A8HEYDEq0CAMWb4IWgBHyPZWPo8IQxDfamoKrZKENFBcOPCA==
-length: 2654
+edSignature: PzCI7UMS4F1qdRugGD+k/SbR0vlBUda7wW4uX/tzvgQmAu2ooMayETmNV099Syat14X3hsVCPrltSgAJ0lr5BA==
+length: 3581
 -->
