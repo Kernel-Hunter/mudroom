@@ -61,6 +61,26 @@ struct DiffTests {
         #expect(result.gitMetadataChanges.map(\.path) == [".git/HEAD"])
     }
 
+    @Test("JSON lines carry path, kind and both sides of every change")
+    func jsonLines() throws {
+        let f = try Fixture(populate: populate)
+        try agentEdits(f.work)
+        var lines: [String] = []
+        DiffRenderer(base: f.handle.base, work: f.work).writeJSON(try f.diff()) { lines.append($0) }
+        let objs = try lines.map { try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
+        let byPath = Dictionary(uniqueKeysWithValues: objs.compactMap { o in (o["path"] as? String).map { ($0, o) } })
+        #expect(byPath["new.txt"]?["kind"] as? String == "added")
+        let added = try #require(byPath["new.txt"]?["after"] as? [String: Any])
+        #expect(added["type"] as? String == "file")
+        #expect(added["size"] as? Int == 4)
+        #expect((added["sha256"] as? String)?.count == 64)
+        #expect((byPath["new.txt"]?["before"] as? [String: Any])?["type"] as? String == "absent")
+        #expect(byPath["old.txt"]?["kind"] as? String == "deleted")
+        #expect((byPath["ptr"]?["after"] as? [String: Any])?["target"] as? String == "new.txt")
+        // Each line is one self-contained object.
+        #expect(lines.allSatisfy { !$0.contains("\n") })
+    }
+
     @Test("no changes means an empty result")
     func noChanges() throws {
         let f = try Fixture(populate: populate)

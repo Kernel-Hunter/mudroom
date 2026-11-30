@@ -658,6 +658,7 @@ mudroom run ~/code/myapp -- claude --dangerously-skip-permissions
 # Review.
 mudroom review last             # terminal review: space toggles, enter shows the diff or hunks, x applies
 mudroom diff last --stat
+mudroom diff last --json        # one JSON object per path, for scripts and CI
 mudroom diff last
 mudroom network log last        # what the VM connected to, and what was blocked
 
@@ -1250,6 +1251,17 @@ skips them by default for the same reason. Check them before applying with
 `--include-git` if the project has files on the exclude list that git
 tracks: the agent's repository sees those files as deleted (see [Keep files
 out of the sandbox](#keep-files-out-of-the-sandbox)).
+
+`--json` prints one object per line instead, for scripts and CI:
+
+```json
+{"after":{"mode":420,"sha256":"9f2c…","size":4,"type":"file"},"before":{"type":"absent"},"kind":"added","path":"src/new.swift"}
+```
+
+`kind` is one of the letters' names (`added`, `modified`, `deleted`,
+`mode-changed`, `symlink-changed`, `type-changed`, `unreadable`). Paths on the
+exclude list come as `"kind":"excluded"`, and `risk`, `note` or `setuid`
+appear where the text output would mark the line.
 
 Some lines get a marker:
 

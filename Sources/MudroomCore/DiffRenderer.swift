@@ -82,6 +82,50 @@ public struct DiffRenderer: Sendable {
         if !summary.isEmpty { emit(summary.joined(separator: ", ")) }
     }
 
+    /// One JSON object for a change, for scripts and CI. Keys: `path`,
+    /// `kind`, `before` and `after` (each with `type`, and `mode`, `size`,
+    /// `sha256` or `target` where they apply), plus `risk`, `note` and
+    /// `setuid` when the text diff would mark the line.
+    public func jsonLine(_ c: Change) -> String {
+        var obj: [String: Any] = ["path": c.path, "kind": c.kind.rawValue,
+                                  "before": Self.jsonNode(c.before), "after": Self.jsonNode(c.after)]
+        if let mode = c.after.mode, mode & 0o6000 != 0 { obj["setuid"] = true }
+        if let risk = Differ.hostRisk(c.path) {
+            obj["risk"] = risk
+        } else if let note = Differ.agentArtifact(c.path) {
+            obj["note"] = note
+        }
+        return Self.encode(obj)
+    }
+
+    /// Streams the changes as JSON lines (one object per line). Paths on the
+    /// exclude list come as `{"path": ..., "kind": "excluded"}`.
+    public func writeJSON(_ result: DiffResult, _ emit: (String) -> Void) {
+        for c in result.changes { emit(jsonLine(c)) }
+        if !result.gitMetadataChanges.isEmpty {
+            emit(Self.encode(["kind": "git-metadata", "entries": result.gitMetadataChanges.count]))
+        }
+        for name in result.excludedNames { emit(Self.encode(["path": name, "kind": "excluded"])) }
+    }
+
+    static func jsonNode(_ n: FileNode) -> [String: Any] {
+        var o: [String: Any] = ["type": n.kindName]
+        switch n {
+        case .file(let mode, let size, let sha):
+            o["mode"] = Int(mode & 0o7777); o["size"] = size; o["sha256"] = sha
+        case .directory(let mode): o["mode"] = Int(mode & 0o7777)
+        case .symlink(let target): o["target"] = target
+        case .unreadable(let why): o["reason"] = why
+        case .absent, .special: break
+        }
+        return o
+    }
+
+    static func encode(_ obj: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// Full output: a unified diff per text file, a one-line note otherwise.
     public func full(_ result: DiffResult) throws -> String {
         var out: [String] = []

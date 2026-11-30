@@ -344,6 +344,9 @@ struct Diff: ParsableCommand {
     @Flag(help: "Only list changed paths.")
     var stat = false
 
+    @Flag(help: "Print one JSON object per changed path, for scripts and CI.")
+    var json = false
+
     @Flag(help: "Show changes inside .git/ instead of a one-line summary.")
     var includeGit = false
 
@@ -375,7 +378,7 @@ struct Diff: ParsableCommand {
             }
             let renderer = DiffRenderer(base: a, work: b)
             // Streamed: a big diff isn't held in memory.
-            if stat { renderer.writeStat(result) { print($0) } } else { try renderer.writeFull(result) { print($0) } }
+            if json { renderer.writeJSON(result) { print($0) } } else if stat { renderer.writeStat(result) { print($0) } } else { try renderer.writeFull(result) { print($0) } }
         } catch { fail(error) }
     }
 }
