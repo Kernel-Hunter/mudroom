@@ -29,6 +29,18 @@ https://github.com/user-attachments/assets/ff599cbc-fbd9-4c8f-801d-fd2e52ccb0c6
 
 > **Status:** early prototype. Expect rough edges and breaking changes.
 
+## Try it in 30 seconds
+
+```sh
+brew install --cask kernel-hunter/tap/mudroom   # Mac, Apple silicon
+mudroom setup                                   # once: VM runtime, agent image, sign-in
+mudroom run ~/code/myapp -- claude              # the agent works on a clone, in a VM
+mudroom review last                             # pick files or hunks, press x to apply
+```
+
+Your project isn't touched until you apply, and `mudroom undo last` takes it
+back. Linux, Windows and other install options are under [Install](#install).
+
 ## Install
 
 The Mac app and CLI run on Apple-silicon Macs with macOS 26 or later. On
