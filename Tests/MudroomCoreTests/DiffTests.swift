@@ -94,6 +94,13 @@ struct DiffTests {
         #expect(o["exitCode"] == nil)
     }
 
+    @Test("list shows the command with quoting")
+    func commandLineQuoting() throws {
+        var f = try Fixture(populate: populate)
+        f.handle.session.command = ["sh", "-c", "echo hi > new.txt; echo it's", "", "plain-arg_1"]
+        #expect(f.handle.commandLine == "sh -c 'echo hi > new.txt; echo it'\\''s' '' plain-arg_1")
+    }
+
     @Test("no changes means an empty result")
     func noChanges() throws {
         let f = try Fixture(populate: populate)

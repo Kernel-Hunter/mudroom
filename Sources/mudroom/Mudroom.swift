@@ -523,7 +523,7 @@ struct List: ParsableCommand {
             let exit = s.exitCode.map { " exit=\($0)" } ?? ""
             // The runner was killed before it could record the end.
             let status = h.displayStatus
-            print("\(s.id)  \(status)\(exit)  \(f.string(from: s.created))  \(s.projectPath)  \(s.command.joined(separator: " "))")
+            print("\(s.id)  \(status)\(exit)  \(f.string(from: s.created))  \(s.projectPath)  \(h.commandLine)")
         }
     }
 }

@@ -143,6 +143,15 @@ public struct SessionHandle: Sendable {
     /// The sandbox's container name.
     public var containerName: String { "mudroom-\(session.id)" }
 
+    /// The command as one line for `mudroom list`: arguments with spaces or
+    /// shell characters are quoted, so `sh -c 'a; b'` doesn't read as three words.
+    public var commandLine: String {
+        session.command.map { arg in
+            let plain = !arg.isEmpty && arg.allSatisfy { $0.isLetter || $0.isNumber || "-_./:=@%+,".contains($0) }
+            return plain ? arg : RunScript.shellQuote(arg)
+        }.joined(separator: " ")
+    }
+
     /// "interrupted" when the runner was killed before it could record the end.
     public var displayStatus: String {
         session.status == .running && !isRunnerAlive ? "interrupted" : session.status.rawValue
