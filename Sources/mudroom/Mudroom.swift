@@ -500,9 +500,16 @@ struct Undo: ParsableCommand {
 struct List: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "List sessions.")
 
+    @Flag(help: "Print one JSON object per session, for scripts.")
+    var json = false
+
     func run() throws {
         let sessions: [SessionHandle]
         do { sessions = try store().list() } catch { fail(error) }
+        if json {
+            for h in sessions { print(h.summaryJSON()) }
+            return
+        }
         for dir in store().brokenSessions() {
             print("\(dir.lastPathComponent)  CORRUPT (session.json unreadable; remove with `mudroom discard \(dir.lastPathComponent)`)")
         }
@@ -515,7 +522,7 @@ struct List: ParsableCommand {
             let s = h.session
             let exit = s.exitCode.map { " exit=\($0)" } ?? ""
             // The runner was killed before it could record the end.
-            let status = s.status == .running && !h.isRunnerAlive ? "interrupted" : s.status.rawValue
+            let status = h.displayStatus
             print("\(s.id)  \(status)\(exit)  \(f.string(from: s.created))  \(s.projectPath)  \(s.command.joined(separator: " "))")
         }
     }

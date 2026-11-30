@@ -143,6 +143,24 @@ public struct SessionHandle: Sendable {
     /// The sandbox's container name.
     public var containerName: String { "mudroom-\(session.id)" }
 
+    /// "interrupted" when the runner was killed before it could record the end.
+    public var displayStatus: String {
+        session.status == .running && !isRunnerAlive ? "interrupted" : session.status.rawValue
+    }
+
+    /// One JSON line for `mudroom list --json`: id, status, exit code,
+    /// creation time, project path, command and backend.
+    public func summaryJSON() -> String {
+        let f = ISO8601DateFormatter()
+        var obj: [String: Any] = ["id": session.id, "status": displayStatus,
+                                  "created": f.string(from: session.created),
+                                  "project": session.projectPath, "command": session.command]
+        if let code = session.exitCode { obj["exitCode"] = Int(code) }
+        if let backend = session.backend { obj["backend"] = backend }
+        let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public func save() throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

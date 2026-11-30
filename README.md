@@ -681,7 +681,7 @@ mudroom exclude list
 mudroom exclude add secrets/
 
 # Housekeeping.
-mudroom list
+mudroom list                    # add --json for one JSON object per session
 mudroom stop <session>          # stops a sandbox left running (e.g. mudroom was killed)
 mudroom discard <session>       # deletes the session's clones, never the project
 

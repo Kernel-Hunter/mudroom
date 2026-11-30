@@ -81,6 +81,19 @@ struct DiffTests {
         #expect(lines.allSatisfy { !$0.contains("\n") })
     }
 
+    @Test("session summary is one JSON line")
+    func sessionSummaryJSON() throws {
+        let f = try Fixture(populate: populate)
+        let line = f.handle.summaryJSON()
+        #expect(!line.contains("\n"))
+        let o = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        #expect(o["id"] as? String == f.handle.session.id)
+        #expect(o["command"] as? [String] == ["true"])
+        #expect(o["project"] as? String == f.handle.session.projectPath)
+        #expect(o["status"] as? String == f.handle.displayStatus)
+        #expect(o["exitCode"] == nil)
+    }
+
     @Test("no changes means an empty result")
     func noChanges() throws {
         let f = try Fixture(populate: populate)
