@@ -421,6 +421,15 @@ public struct SessionStore: Sendable {
         }
     }
 
+    /// For `mudroom run`, when setup fails before the agent starts (stale
+    /// image, VM network): the session holds nothing worth keeping, so remove
+    /// it instead of leaving a clone behind. Returns whether it did.
+    @discardableResult
+    public func discardIfNeverStarted(_ handle: SessionHandle) -> Bool {
+        guard handle.session.status == .created, handle.session.runnerPID == nil else { return false }
+        return (try? discard(handle)) != nil
+    }
+
     /// Deletes the session directory. Never touches the project.
     ///
     /// With `keepRecord`, only the clones and rollback bundles are deleted and

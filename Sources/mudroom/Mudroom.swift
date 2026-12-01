@@ -161,7 +161,7 @@ struct Run: ParsableCommand {
         printExcluded(s)
         print("backend \(backend.name)")
 
-        try runAgent(&handle, backend: backend, flags: flags)
+        try runAgent(&handle, backend: backend, flags: flags, discardIfSetupFails: true)
     }
 }
 
@@ -180,7 +180,7 @@ func printExcluded(_ s: Session, to out: FileHandle? = nil) {
 
 /// Shared by `run` and `start`: runs the agent attached to this terminal and
 /// prints a summary of what changed.
-func runAgent(_ handle: inout SessionHandle, backend: SandboxBackend, flags: RunFlags) throws {
+func runAgent(_ handle: inout SessionHandle, backend: SandboxBackend, flags: RunFlags, discardIfSetupFails: Bool = false) throws {
     let tty = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
     var options: RunOptions
     do { options = try flags.options(tty: tty) } catch { fail(error) }
@@ -207,7 +207,13 @@ func runAgent(_ handle: inout SessionHandle, backend: SandboxBackend, flags: Run
             guard r.isOK else { throw MudroomError.networkUnreachable(r.summary) }
             result = try runner.run(&handle, options: options)
         }
-    } catch { fail(error) }
+    } catch {
+        // `run` made this session a moment ago and the agent never started.
+        if discardIfSetupFails, store().discardIfNeverStarted(handle) {
+            FileHandle.standardError.write(Data("mudroom: the session was removed; nothing was started or changed.\n".utf8))
+        }
+        fail(error)
+    }
 
     let id = handle.session.id
     print("\nagent exited with status \(result.status). Changes in session \(id):")

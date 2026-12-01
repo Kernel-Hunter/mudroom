@@ -101,6 +101,17 @@ struct DiffTests {
         #expect(f.handle.commandLine == "sh -c 'echo hi > new.txt; echo it'\\''s' '' plain-arg_1")
     }
 
+    @Test("a session that never started can be dropped; a started one is kept")
+    func discardIfNeverStarted() throws {
+        let f = try Fixture(populate: populate)
+        var started = f.handle
+        try started.setStatus(.running)
+        #expect(f.store.discardIfNeverStarted(started) == false)
+        #expect(FileManager.default.fileExists(atPath: f.handle.directory.path))
+        #expect(f.store.discardIfNeverStarted(f.handle))
+        #expect(!FileManager.default.fileExists(atPath: f.handle.directory.path))
+    }
+
     @Test("no changes means an empty result")
     func noChanges() throws {
         let f = try Fixture(populate: populate)
