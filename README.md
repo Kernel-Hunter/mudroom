@@ -1,3 +1,5 @@
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [العربية](README.ar.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mudroom-banner-dark.png">
   <img alt="Mudroom: run coding agents in a sandbox and review their changes before they touch your project" src="docs/assets/mudroom-banner-light.png">
@@ -1787,6 +1789,8 @@ macOS, Linux and Windows (see [Development](#development)), and
 `mudroom network check` tests isolation on a real sandbox.
 
 If Mudroom is useful to you, a star helps other people find it.
+
+Translations are welcome, and so are corrections from native speakers, as pull requests. The English README is the source.
 
 ## License
 
