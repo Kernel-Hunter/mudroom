@@ -24,6 +24,7 @@ struct MudroomApp: App {
                 Button("About Mudroom") { AppDelegate.showAbout() }
                 CheckForUpdatesButton(updater: AppUpdater.shared)
                 Button("Setup…") { app.openSetup() }
+                Button(StarText.menuItem) { StarLinks.open() }
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Session…") { app.showingNewSession = true }
@@ -94,6 +95,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         AppUpdater.shared.listenForCLI()
+        if !Self.isSnapshot {
+            StarPromptController.shared.start()
+            StarPromptController.shared.isAppBusy = {
+                guard let m = Self.model else { return false }
+                return m.showingNewSession || m.confirmDiscard || m.errorMessage != nil || m.review?.isWorking == true
+            }
+        }
 
         let defaults = UserDefaults.standard
         switch defaults.string(forKey: "MudroomAppearance") {
@@ -106,7 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // MUDROOM_HOME, never from saved preferences.
         let args = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         let demoStore = ProcessInfo.processInfo.environment["MUDROOM_HOME"].map { !$0.isEmpty } ?? false
-        if demoStore, let path = args["MudroomSnapshot"] as? String {
+        if demoStore, let path = args["MudroomSnapshot"] as? String, args["MudroomSnapshotAction"] as? String == "starCard" {
+            // Renders only the star card, so nothing of this Mac or its sessions is drawn.
+            DispatchQueue.main.async { StarCard.snapshot(to: URL(fileURLWithPath: path)); exit(0) }
+        } else if demoStore, let path = args["MudroomSnapshot"] as? String {
             let delay = defaults.object(forKey: "MudroomSnapshotDelay") as? Double ?? 3
             // Optional scripted steps before the capture, for docs:
             // -MudroomSnapshotDeselectHunk path:id

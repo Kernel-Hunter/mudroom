@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Sparkle
+import MudroomCore
 import SwiftUI
 
 /// Sparkle, set up from Info.plist: the feed (SUFeedURL), the key that
@@ -90,6 +91,12 @@ struct UpdateSettingsView: View {
                     Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
                     Spacer()
                     CheckForUpdatesButton(updater: updater)
+                }
+                HStack {
+                    Text("Mudroom is free software.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button(StarText.star) { StarLinks.open() }
+                        .help("Opens the Mudroom page on GitHub in your browser.")
                 }
             }
         }

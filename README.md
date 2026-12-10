@@ -1618,6 +1618,15 @@ allow it. Neither sends anything about you or your projects. See [What the
 update check sends, and how to turn it off](#updating). Everything else
 Mudroom connects to is what you or the agent ask for.
 
+The Mac app also shows one small card, once, asking for a GitHub star: on your
+third launch, or after about a minute of active use with Mudroom in front. It
+never takes focus, never appears over a sheet or while a session is applying,
+stays about nine seconds and makes no network request; the button opens the
+repository in your browser. Remind me later brings it back once, after three
+more launches or three days, and Not now ends it for good. The only record is
+a counter in the app's preferences. **Star on GitHub** stays in the Mudroom
+menu and in Settings.
+
 </details>
 
 <details>
