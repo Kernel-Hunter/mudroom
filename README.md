@@ -479,7 +479,8 @@ The rest of this page is the full reference:
 [Under the hood](#under-the-hood) ·
 [Limitations](#limitations) ·
 [FAQ](#faq) ·
-[Development](#development)
+[Development](#development) ·
+[Privacy policy](PRIVACY.md)
 
 ## Requirements
 
@@ -1798,6 +1799,8 @@ macOS, Linux and Windows (see [Development](#development)), and
 `mudroom network check` tests isolation on a real sandbox.
 
 If Mudroom is useful to you, a star helps other people find it.
+
+Mudroom has no telemetry and no accounts. See the [privacy policy](PRIVACY.md).
 
 Translations are welcome, and so are corrections from native speakers, as pull requests. The English README is the source.
 
