@@ -160,14 +160,19 @@ struct ProxyRequest: Equatable {
     /// The head sent upstream for plain HTTP: origin-form request line, hop
     /// by hop and proxy headers dropped, Host set to the checked target
     /// (whatever the client sent), and one request per connection.
-    func upstreamHead() -> Data {
-        let dropped: Set<String> = ["proxy-connection", "proxy-authorization", "connection", "keep-alive", "host", "upgrade", "te"]
+    /// `dropping` removes more headers (lower-case names), `adding` appends
+    /// ready-made header lines, and `host` replaces the Host value (the key
+    /// broker sends the real API host).
+    func upstreamHead(dropping extra: Set<String> = [], adding: [String] = [], host hostValue: String? = nil) -> Data {
+        let base: Set<String> = ["proxy-connection", "proxy-authorization", "connection", "keep-alive", "host", "upgrade", "te"]
+        let dropped = base.union(extra)
         var out = ["\(method) \(originTarget ?? "/") \(version)"]
-        out.append("Host: " + host.authority + (port == 80 ? "" : ":\(port)"))
+        out.append("Host: " + (hostValue ?? host.authority + (port == 80 ? "" : ":\(port)")))
         for line in headerLines {
             let name = line.split(separator: ":", maxSplits: 1).first.map { $0.lowercased() } ?? ""
             if !dropped.contains(name) { out.append(line) }
         }
+        out += adding
         out.append("Connection: close")
         return Data((out.joined(separator: "\r\n") + "\r\n\r\n").utf8)
     }

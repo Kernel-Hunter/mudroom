@@ -61,7 +61,7 @@ struct NetworkCommand: ParsableCommand {
         Mudroom's proxy, which allows the agent's API hosts plus anything you add. \
         Open gives normal access, offline none.
         """,
-        subcommands: [Show.self, Log.self, Allow.self, Deny.self, Mode.self, Registries.self, LocalModels.self, Check.self, Probe.self])
+        subcommands: [Show.self, Log.self, Allow.self, Deny.self, Mode.self, Registries.self, LocalModels.self, KeyBrokerSwitch.self, Check.self, Probe.self])
 
     struct ProjectOption: ParsableArguments {
         @Option(name: .customLong("project"), help: "Project directory (default: the current directory).")
@@ -91,7 +91,7 @@ struct NetworkCommand: ParsableCommand {
                 print("project   \(path)")
                 print("config    \(NetworkCommand.configStore().url(for: path).path)")
                 print("mode      \(config.networkMode.rawValue)")
-                print("agent hosts \(config.includeAgentHosts ? "on" : "off"), package registries \(config.includePackageRegistries ? "on" : "off"), local models \(config.localModels ? "on" : "off")")
+                print("agent hosts \(config.includeAgentHosts ? "on" : "off"), package registries \(config.includePackageRegistries ? "on" : "off"), local models \(config.localModels ? "on" : "off"), key broker \(config.keyBroker ? "on" : "off")")
                 print("snapshots every \(config.snapshotMinutes) min, keep \(config.snapshotLimit)")
                 print("\nallowed for \(agent):")
                 let tokens = AgentToken.defaultStore(store())
@@ -250,6 +250,36 @@ struct NetworkCommand: ParsableCommand {
                 let c = try NetworkCommand.configStore().update(path) { $0.localModels = state == "on" }
                 print("\(path): local models \(state)")
                 if c.localModels && c.networkMode != .locked { print("note: this project's network is \(c.networkMode.rawValue); local models only work in locked mode") }
+            } catch { fail(error) }
+        }
+    }
+
+    struct KeyBrokerSwitch: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "key-broker",
+            abstract: "Keep Claude Code's Anthropic API key on this Mac instead of in the VM (on/off).",
+            discussion: """
+            Locked mode on macOS only; off by default. The VM gets a placeholder key and \
+            ANTHROPIC_BASE_URL=http://\(KeyBroker.anthropicHost). Mudroom's proxy answers that name itself, \
+            accepts only /v1/messages, /v1/messages/count_tokens and /v1/models, removes any auth header the \
+            client sent, adds the real key and forwards over TLS to api.anthropic.com. Claude sign-in tokens \
+            and other providers' keys are not brokered. Anything in the VM can still use the key through the \
+            proxy for those calls; it just can't copy it.
+            """)
+        @Argument var state: String
+        @OptionGroup var where_: ProjectOption
+
+        func validate() throws {
+            guard ["on", "off"].contains(state) else { throw ValidationError("use on or off") }
+        }
+
+        func run() throws {
+            do {
+                let path = try where_.path()
+                let c = try NetworkCommand.configStore().update(path) { $0.keyBroker = state == "on" }
+                print("\(path): key broker \(state)")
+                if c.keyBroker && c.networkMode != .locked { print("note: this project's network is \(c.networkMode.rawValue); the key broker only works in locked mode") }
+                if c.keyBroker && !BrokerTransports.systemAvailable { print("note: the key broker needs macOS; on this system keys still go to the VM as environment variables") }
             } catch { fail(error) }
         }
     }
