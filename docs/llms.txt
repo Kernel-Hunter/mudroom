@@ -1,0 +1,19 @@
+# Mudroom
+
+> Mudroom runs coding agents (Claude Code, Codex, Gemini CLI, opencode, Aider or any command) on a clone of your project inside a Linux micro-VM, with network access limited to the hosts you allow. When the agent finishes, you review its changes like a pull request and apply all, some files, some hunks or none, then undo later if needed. Your real folder is never mounted. MIT licensed. Early prototype.
+
+The Mac app and CLI need an Apple-silicon Mac with macOS 26 or later. On Linux, Windows and Intel Macs, Mudroom is a CLI that uses Docker or Podman.
+
+Install on Mac: `brew install --cask kernel-hunter/tap/mudroom`, then `mudroom setup`, `mudroom run ~/code/myapp -- claude`, `mudroom review last`.
+
+## Links
+
+- [README](https://github.com/Kernel-Hunter/mudroom/blob/main/README.md): install, how it works, comparison with other sandboxes, limitations
+- [Website](https://kernel-hunter.github.io/mudroom/)
+- [Releases](https://github.com/Kernel-Hunter/mudroom/releases)
+- [Privacy](https://github.com/Kernel-Hunter/mudroom/blob/main/PRIVACY.md)
+- [Issues](https://github.com/Kernel-Hunter/mudroom/issues)
+
+## Good fit for
+
+Developers who want a local, free alternative to cloud agent sandboxes and want to review agent changes before they touch their project.
