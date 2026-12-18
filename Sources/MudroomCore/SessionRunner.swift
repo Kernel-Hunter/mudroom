@@ -230,6 +230,9 @@ public struct SessionRunner {
     public var log: @Sendable (String) -> Void
     /// How the key broker reaches the provider (tests give it a fake).
     public var brokerTransport: BrokerTransport = BrokerTransports.system
+    /// Whether `brokerTransport` can reach the provider (tests that give it a
+    /// fake turn this on for platforms without a system TLS client).
+    public var brokerSupported: Bool = BrokerTransports.systemAvailable
 
     public init(backend: SandboxBackend = AppleContainerBackend(), store: SessionStore = .defaultStore(),
                 log: @escaping @Sendable (String) -> Void = { print($0) }) {
@@ -268,7 +271,7 @@ public struct SessionRunner {
             secrets["CODEX_API_KEY"] = key
         }
         // Locked mode, key broker on: the Anthropic key stays in this process.
-        let brokerPlan = KeyBrokerPlan.make(enabled: config.keyBroker, mode: mode, preset: preset, secrets: secrets, passNames: passNames)
+        let brokerPlan = KeyBrokerPlan.make(enabled: config.keyBroker, mode: mode, supported: brokerSupported, preset: preset, secrets: secrets, passNames: passNames)
         secrets = brokerPlan.secrets
         passNames = brokerPlan.passNames
         let keyNames = Set(passNames + secrets.keys)

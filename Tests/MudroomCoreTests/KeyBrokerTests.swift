@@ -356,6 +356,7 @@ struct KeyBrokerSessionTests {
         let lines = LockedBox<[String]>([])
         var runner = SessionRunner(backend: backend, store: f.store) { l in lines.value = lines.value + [l] }
         runner.brokerTransport = LoopbackTransport(port: server.port)
+        runner.brokerSupported = true
         _ = try runner.run(&f.handle, options: RunOptions(tty: false, environmentNames: [], tokenStore: tokens))
 
         let spec = try #require(backend.specs.first)
