@@ -134,7 +134,8 @@ public final class NetworkSetup: @unchecked Sendable {
     private let teardown = LockedBox<(@Sendable () -> Void)?>(nil)
 
     public init(mode: NetworkMode, allowlist: Allowlist, backend: SandboxBackend, logURL: URL?,
-                hostServices: [UInt16: UInt16] = [:], watchConnections: Bool = false) throws {
+                hostServices: [UInt16: UInt16] = [:], watchConnections: Bool = false,
+                broker: KeyBroker? = nil, brokerTransport: BrokerTransport = BrokerTransports.system) throws {
         plan = try NetworkPlan.make(mode: mode, allowlist: allowlist, backend: backend)
         var record = plan.record
         var watch: ConnectionWatch?
@@ -143,7 +144,8 @@ public final class NetworkSetup: @unchecked Sendable {
             let token = watchConnections && backend.watchesConnections ? ConnectionWatch.newToken() : nil
             let p = EgressProxy(.init(allowlist: plan.allowlist, logURL: logURL, bindHost: listen.bindHost,
                                       clientSubnets: listen.clientSubnets, blockedSubnets: listen.blockedSubnets,
-                                      hostServices: hostServices, watchToken: token, acceptsProxyLine: listen.forwarderSendsProxyLine))
+                                      hostServices: hostServices, watchToken: token, acceptsProxyLine: listen.forwarderSendsProxyLine,
+                                      broker: broker, brokerTransport: brokerTransport))
             do {
                 try p.start()
             } catch {
@@ -226,6 +228,11 @@ public struct SessionRunner {
     public let store: SessionStore
     /// Progress lines ("network: locked, enforced ...").
     public var log: @Sendable (String) -> Void
+    /// How the key broker reaches the provider (tests give it a fake).
+    public var brokerTransport: BrokerTransport = BrokerTransports.system
+    /// Whether `brokerTransport` can reach the provider (tests that give it a
+    /// fake turn this on for platforms without a system TLS client).
+    public var brokerSupported: Bool = BrokerTransports.systemAvailable
 
     public init(backend: SandboxBackend = AppleContainerBackend(), store: SessionStore = .defaultStore(),
                 log: @escaping @Sendable (String) -> Void = { print($0) }) {
@@ -263,6 +270,10 @@ public struct SessionRunner {
                                              hasLogin: AgentHome(store: store, agent: "codex")?.hasCredentials == true) {
             secrets["CODEX_API_KEY"] = key
         }
+        // Locked mode, key broker on: the Anthropic key stays in this process.
+        let brokerPlan = KeyBrokerPlan.make(enabled: config.keyBroker, mode: mode, supported: brokerSupported, preset: preset, secrets: secrets, passNames: passNames)
+        secrets = brokerPlan.secrets
+        passNames = brokerPlan.passNames
         let keyNames = Set(passNames + secrets.keys)
         if options.commandOverride == nil,
            let why = AgentPreset.aiderModelProblem(command: s.command, keys: keyNames, workspace: handle.work) {
@@ -284,10 +295,11 @@ public struct SessionRunner {
         }
         let net = try NetworkSetup(mode: mode, allowlist: allowlist, backend: backend, logURL: handle.networkLog,
                                    hostServices: localModels ? Dictionary(uniqueKeysWithValues: NetworkDefaults.localModelPorts.keys.map { ($0, $0) }) : [:],
-                                   watchConnections: true)
+                                   watchConnections: true, broker: brokerPlan.broker, brokerTransport: brokerTransport)
         defer { net.stop() }
         let record = net.record
         net.summary.forEach(log)
+        brokerPlan.notes.forEach(log)
         if localModels { log("local models: Ollama and LM Studio on this Mac at http://\(NetworkDefaults.hostServiceName):11434 and :1234") }
 
         let runsSession = options.commandOverride == nil
@@ -313,6 +325,7 @@ public struct SessionRunner {
             home = h
         }
         env.merge(net.environment) { _, new in new }
+        env.merge(brokerPlan.environment) { _, new in new }
         if localModels { env.merge(NetworkDefaults.localModelEnvironment) { _, new in new } }
         if !secrets.isEmpty {
             log("from \(options.tokenStore?.location ?? "the token store"): \(secrets.keys.sorted().joined(separator: ", "))")

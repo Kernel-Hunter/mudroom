@@ -33,9 +33,13 @@ public struct NetworkLogEntry: Codable, Sendable, Equatable {
     public var command: String?
     /// Its parents' command lines, nearest first, up to the agent.
     public var parents: [String]?
+    /// Set when the key broker added a provider key to this request
+    /// ("Anthropic"). Never the key itself.
+    public var brokered: String?
 
     public init(time: Date, host: String, port: Int, method: String, allowed: Bool, reason: String? = nil,
-                bytesOut: Int64 = 0, bytesIn: Int64 = 0, durationMs: Int = 0, origin: ConnectionOrigin? = nil) {
+                bytesOut: Int64 = 0, bytesIn: Int64 = 0, durationMs: Int = 0, origin: ConnectionOrigin? = nil,
+                brokered: String? = nil) {
         self.time = time
         self.host = host
         self.port = port
@@ -45,6 +49,7 @@ public struct NetworkLogEntry: Codable, Sendable, Equatable {
         self.bytesOut = bytesOut
         self.bytesIn = bytesIn
         self.durationMs = durationMs
+        self.brokered = brokered
         if let origin { setOrigin(origin.pid, origin.commands) }
     }
 
@@ -286,12 +291,18 @@ public final class EgressProxy: @unchecked Sendable {
         /// address they forward for. Docker's forwarder container sends one,
         /// so the source port the watcher reports can be matched.
         public var acceptsProxyLine: Bool
+        /// Provider keys the proxy adds itself for plain-HTTP requests to
+        /// the broker's virtual hosts (see `KeyBroker`). Nil: none.
+        public var broker: KeyBroker?
+        /// How the broker reaches the real API host.
+        public var brokerTransport: BrokerTransport
 
         public init(allowlist: Allowlist, logURL: URL? = nil, bindHost: String? = nil, port: UInt16 = 0,
                     clientSubnets: [IPv4Subnet] = [], blockLocalDestinations: Bool = true,
                     blockedSubnets: [IPv4Subnet] = [], connectTimeout: Int = 15,
                     headerTimeout: TimeInterval = 10, maxConnections: Int = 256,
-                    hostServices: [UInt16: UInt16] = [:], watchToken: String? = nil, acceptsProxyLine: Bool = false) {
+                    hostServices: [UInt16: UInt16] = [:], watchToken: String? = nil, acceptsProxyLine: Bool = false,
+                    broker: KeyBroker? = nil, brokerTransport: BrokerTransport = BrokerTransports.system) {
             self.allowlist = allowlist
             self.logURL = logURL
             self.bindHost = bindHost
@@ -305,6 +316,8 @@ public final class EgressProxy: @unchecked Sendable {
             self.hostServices = hostServices
             self.watchToken = watchToken
             self.acceptsProxyLine = acceptsProxyLine
+            self.broker = broker
+            self.brokerTransport = brokerTransport
         }
     }
 
@@ -560,6 +573,7 @@ final class ProxyExchange: @unchecked Sendable {
     var bytesIn: Int64 = 0
     var failure: String?
     var destination: ProxyHost?
+    var brokered: String?
 
     static let maxHeader = 32 * 1024
     /// How long a refusal waits for the watcher to report the client.
@@ -601,7 +615,7 @@ final class ProxyExchange: @unchecked Sendable {
                 // connection failed keeps allowed = true and gets a reason.
                 time: Date(timeIntervalSince1970: (started.timeIntervalSince1970 * 1000).rounded() / 1000), host: host, port: port,
                 method: method, allowed: allowed, reason: failure, bytesOut: bytesOut, bytesIn: bytesIn,
-                durationMs: Int(ended.timeIntervalSince(started) * 1000), origin: origin(at: ended)) : nil
+                durationMs: Int(ended.timeIntervalSince(started) * 1000), origin: origin(at: ended), brokered: brokered) : nil
             proxy.finished(self, entry: entry)
         }
         guard var (head, rest) = readHeader() else {
@@ -716,6 +730,9 @@ final class ProxyExchange: @unchecked Sendable {
         host = req.host.canonical
         port = req.port
         destination = req.host
+        if case .name(let name) = req.host, let broker = proxy.configuration.broker, let route = broker.route(forHost: name) {
+            return handleBrokered(req, route: route, rest: rest)
+        }
         if case .name(NetworkDefaults.hostServiceName) = req.host {
             // A service on this Mac (local models): the proxy connects to
             // loopback itself, and only on the ports set up for it.
@@ -737,6 +754,33 @@ final class ProxyExchange: @unchecked Sendable {
         }
         allowed = true
         connectUpstream(then: req.isConnect ? rest : req.upstreamHead() + rest)
+    }
+
+    /// A request to a broker's virtual host: checked against the provider's
+    /// path list, rebuilt without the client's auth headers and with the
+    /// real key, and sent over TLS to the real API host. Only the first
+    /// request head on the connection is rewritten; anything pipelined after
+    /// its body is passed on untouched and reaches the provider without a key.
+    private func handleBrokered(_ req: ProxyRequest, route: BrokerRoute, rest: Data) {
+        guard !req.isConnect else { return reject(403, "\(route.virtualHost) is plain HTTP: use http://\(route.virtualHost), not CONNECT") }
+        guard req.port == 80 else { return reject(403, "\(route.virtualHost) is only on port 80") }
+        if let why = route.refusal(method: req.method, target: req.originTarget ?? "/") { return reject(403, why) }
+        let head: Data
+        switch route.upstreamHead(for: req) {
+        case .failure(let why): return reject(400, why.reason)
+        case .success(let h): head = h
+        }
+        allowed = true
+        brokered = route.provider
+        let timeout = TimeInterval(proxy.configuration.connectTimeout)
+        switch proxy.configuration.brokerTransport.connect(host: route.upstreamHost, port: route.upstreamPort, timeout: timeout,
+                                                           cancelled: { isAborted }) {
+        case .success(let fd):
+            connected(fd, initial: head + rest)
+        case .failure(let e):
+            if isAborted { failure = "proxy stopped"; return }
+            reject(502, "\(route.upstreamHost): \(e)")
+        }
     }
 
     private func connectUpstream(then initial: Data, fixed: (IPAddress, UInt16)? = nil) {

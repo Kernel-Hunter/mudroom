@@ -888,6 +888,43 @@ command line. The runtime does write them down while the session runs:
 The entry goes away when the session's container is removed at the end of
 the session.
 
+#### Key broker (Anthropic API key, locked mode, macOS)
+
+Off by default. Turn it on per project with `mudroom network key-broker on`.
+In a locked session of Claude Code on macOS, the Anthropic API key then stays
+on your Mac. It never goes into the VM's environment, into Apple's
+`config.json` or into `docker inspect`:
+
+- The VM gets `ANTHROPIC_BASE_URL=http://anthropic.mudroom.internal` and a
+  placeholder `ANTHROPIC_AUTH_TOKEN` (`mudroom-brokered`). Requests go through
+  the proxy like all other traffic, as plain HTTP on the host-only link
+  between the VM and your Mac.
+- The proxy answers that name itself. It removes any `Authorization`,
+  `x-api-key` and similar header the client sent, adds the real `x-api-key`
+  and forwards over TLS to `api.anthropic.com`. The TLS client checks the
+  certificate and host name against the macOS trust store and never falls
+  back to plain HTTP.
+- Only `POST /v1/messages`, `POST /v1/messages/count_tokens` and `GET
+  /v1/models` (and one model id under it) are passed on. Anything else on
+  that name gets a 403 and a line in `network.jsonl`. Allowed calls are
+  logged with `"brokered":"Anthropic"`.
+- The key is read once when the session starts and held in memory. A key
+  changed during a session is picked up by the next one.
+
+What is not brokered: Claude sign-in tokens (`mudroom agent token`, `agent
+login`), the Codex and Gemini keys and sign-ins, and the keys for other
+providers. They work as described above. OAuth tokens that live in files in
+the agent's home (Codex's ChatGPT login, Gemini CLI's Google login) are not
+touched. Open and offline modes, Linux and Windows, and agents other than
+Claude Code pass keys as environment variables as before; when the broker is
+on but can't be used, the session log says why.
+
+The broker stops the agent from copying the key. It does not stop it from
+using it: anything in the VM can still send the allowed calls through the
+proxy and spend on your account, or send project files to the API. The path
+list and the log limit and show that, they don't remove it. A key echoed back
+in an API error body is not redacted.
+
 Secrets kept in files inside the project, such as a `.env`, are a different
 matter: they would be copied along with the rest of the folder. Mudroom
 leaves the usual ones out of the agent's copy by default; see [Keep files out
@@ -1577,10 +1614,16 @@ macOS, Linux and Windows.
   host, so there is nothing to filter, but containers have a weaker boundary
   on Linux. A Podman network may have one; `network check` shows whether
   the host is reachable.
-- **While a session runs, its tokens and keys are on disk in plain text.**
+- **While a session runs, its tokens and keys are on disk in plain text**
+  (except an Anthropic key held back by the key broker).
   Apple's `container` keeps the session's environment in a 0644
   `config.json`, and Docker shows it in `docker inspect`. See [How secrets
   reach the sandbox](#how-secrets-reach-the-sandbox).
+- **The key broker covers one key.** With it on, Claude Code's Anthropic API
+  key stays out of the VM, but sign-in tokens, other agents' keys and login
+  files are handled as before, and anything in the VM can still use the
+  brokered key for the allowed API calls. It is off by default and macOS only.
+  See [Key broker](#key-broker-anthropic-api-key-locked-mode-macos).
 - The exclude list matches names, not contents. A hard link to `.env` under
   another name, or a key pasted into `config.yml`, is copied. Files outside
   the project that a symlink points to aren't copied either way, since links
