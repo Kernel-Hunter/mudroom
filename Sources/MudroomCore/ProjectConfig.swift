@@ -24,13 +24,17 @@ public struct ProjectConfig: Codable, Sendable, Equatable {
     /// through the proxy, as http://host.mudroom.internal:<port>. Locked
     /// mode only.
     public var localModels: Bool
+    /// Keep Claude Code's Anthropic API key on this Mac: the VM gets a
+    /// placeholder and the proxy adds the real key (see `KeyBroker`). Locked
+    /// mode on macOS only; off unless switched on.
+    public var keyBroker: Bool
     /// gitignore-style patterns for files new sessions leave out of the
     /// clones (see `ExcludeRules`). Starts as `ExcludeList.defaults`.
     public var excludePatterns: [String]
 
     public init(projectPath: String, networkMode: NetworkMode = .locked, allowedHosts: [HostPattern] = [],
                 includeAgentHosts: Bool = true, includePackageRegistries: Bool = false,
-                snapshotMinutes: Int = 5, snapshotLimit: Int = 24, localModels: Bool = false,
+                snapshotMinutes: Int = 5, snapshotLimit: Int = 24, localModels: Bool = false, keyBroker: Bool = false,
                 excludePatterns: [String] = ExcludeList.defaults) {
         self.projectPath = projectPath
         self.networkMode = networkMode
@@ -40,6 +44,7 @@ public struct ProjectConfig: Codable, Sendable, Equatable {
         self.snapshotMinutes = snapshotMinutes
         self.snapshotLimit = snapshotLimit
         self.localModels = localModels
+        self.keyBroker = keyBroker
         self.excludePatterns = excludePatterns
     }
 
@@ -54,6 +59,7 @@ public struct ProjectConfig: Codable, Sendable, Equatable {
         snapshotMinutes = try c.decodeIfPresent(Int.self, forKey: .snapshotMinutes) ?? 5
         snapshotLimit = try c.decodeIfPresent(Int.self, forKey: .snapshotLimit) ?? 24
         localModels = try c.decodeIfPresent(Bool.self, forKey: .localModels) ?? false
+        keyBroker = try c.decodeIfPresent(Bool.self, forKey: .keyBroker) ?? false
         // Files saved before exclusions existed get the defaults.
         excludePatterns = try c.decodeIfPresent([String].self, forKey: .excludePatterns) ?? ExcludeList.defaults
     }
