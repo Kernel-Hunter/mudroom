@@ -50,12 +50,14 @@ struct SnapshotTests {
     func prune() throws {
         let f = try Fixture { try write("0\n", to: $0.appendingPathComponent("n.txt")) }
         let store = SnapshotStore(handle: f.handle)
+        // Each write changes the size: two writes in one Windows clock tick
+        // share an mtime, and an equal size would look unchanged.
         for i in 1...5 {
-            try write("\(i)\n", to: f.work.appendingPathComponent("n.txt"))
+            try write(String(repeating: "x", count: i + 1), to: f.work.appendingPathComponent("n.txt"))
             try store.take(limit: 3)
         }
         #expect(store.list().map(\.number) == [3, 4, 5])
-        try write("6\n", to: f.work.appendingPathComponent("n.txt"))
+        try write(String(repeating: "x", count: 7), to: f.work.appendingPathComponent("n.txt"))
         #expect(try store.take(limit: 3)?.number == 6)
         #expect(store.list().map(\.number) == [4, 5, 6])
     }
