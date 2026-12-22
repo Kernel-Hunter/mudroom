@@ -134,7 +134,7 @@ is for winget, which starts programs through a symlink; you can ignore it.
 In PowerShell:
 
 ```powershell
-$v = '0.7.2'; $arch = 'x86_64'          # or 'arm64'
+$v = '0.7.3'; $arch = 'x86_64'          # or 'arm64'
 $name = "mudroom-$v-windows-$arch"
 Invoke-WebRequest "https://github.com/Kernel-Hunter/mudroom/releases/download/v$v/$name.zip" -OutFile "$env:TEMP\$name.zip"
 Get-FileHash "$env:TEMP\$name.zip"     # compare with $name.zip.sha256 on the release page
