@@ -1,6 +1,6 @@
 # Checks a Windows release zip on a machine without Swift: unzip it, run
-# mudroom.exe --version and --help, then the CLI smoke test against the
-# unzipped exe. CI runs it on a fresh runner that never had Swift installed.
+# mudroom.exe --version and --help, the winget program through a symlink,
+# then the CLI smoke test against the unzipped exe. CI runs it on a fresh runner that never had Swift installed.
 #
 #   scripts/windows-zip-check.ps1 dist/mudroom-0.2.0-windows-x86_64.zip
 
@@ -65,6 +65,25 @@ expect ($r.Code -eq 0 -and $r.Stdout.Trim() -eq $version) "mudroom --version pri
 $r = run $exe @('--help')
 Write-Host $r.Stdout
 expect ($r.Code -eq 0 -and $r.Stdout -match 'USAGE: mudroom') 'mudroom --help prints the usage'
+
+# winget puts a symlink to the program its manifest names in another folder
+# on PATH. Windows then looks for DLLs next to the link, so a program that
+# needs one from the zip exits with 0xC0000135 and prints nothing.
+$manifest = Get-ChildItem (Join-Path $PSScriptRoot '..\packaging\winget') -Recurse -Filter *.installer.yaml | Select-Object -First 1
+$named = [regex]::Match((Get-Content -Raw $manifest), 'RelativeFilePath: \S+/(\S+\.exe)').Groups[1].Value
+expect $named 'the winget manifest names a program'
+$links = Join-Path $tmp "mudroom-links-$PID"
+Remove-Item -Recurse -Force $links -ErrorAction SilentlyContinue
+New-Item -ItemType Directory $links | Out-Null
+$link = (New-Item -ItemType SymbolicLink -Path (Join-Path $links 'mudroom.exe') -Target (Join-Path $dir "$name\$named")).FullName
+$r = run $link @('--version')
+$hex = '0x{0:X8}' -f $r.Code
+expect ($r.Code -eq 0 -and $r.Stdout.Trim() -eq $version) "$named through a symlink prints $version (got '$($r.Stdout.Trim())', exit $hex)"
+# An argument with spaces, so quoting has to survive; the direct run is the reference.
+$want = run $exe @('"no such command"')
+$r = run $link @('"no such command"')
+expect ($want.Code -ne 0 -and $r.Code -eq $want.Code -and $r.Stderr -eq $want.Stderr) "$named passes arguments, stderr and the exit code through (exit $($r.Code), direct $($want.Code))"
+Write-Host $r.Stderr
 
 # Take swiftCore.dll away and the exe must stop loading: the copy in the zip
 # is the one in use, not one found somewhere else.

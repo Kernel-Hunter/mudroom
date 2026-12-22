@@ -104,6 +104,20 @@ Copy-Item $Exe (Join-Path $stage 'mudroom.exe')
 foreach ($source in $bundle.Values) { Copy-Item $source $stage }
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 
+# mudroom-launcher.exe, the program winget links to (see packaging/windows).
+# /MT and no extra libraries: it has to start with no DLL next to it.
+$launcher = Join-Path $stage 'mudroom-launcher.exe'
+$source = Join-Path $repo 'packaging\windows\launcher.c'
+$obj = Join-Path $OutDir 'launcher.obj'
+$build = Join-Path $OutDir 'build-launcher.cmd'
+[IO.File]::WriteAllText($build, "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" $vcArch >nul || exit /b 1`r`n" +
+    "@cl /nologo /W4 /WX /O2 /MT `"$source`" /Fo`"$obj`" /Fe`"$launcher`"`r`n")
+cmd /d /c $build
+if ($LASTEXITCODE -ne 0) { throw 'building mudroom-launcher.exe failed' }
+Remove-Item $obj, $build
+$imports = @(Get-Imports $launcher)
+if ($imports -ne 'KERNEL32.dll') { throw "mudroom-launcher.exe must import only KERNEL32.dll, not: $imports" }
+
 Get-ChildItem $stage -Include *.exe, *.dll -Recurse | ForEach-Object { Assert-Machine $_.FullName }
 
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal

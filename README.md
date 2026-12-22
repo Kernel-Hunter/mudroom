@@ -129,10 +129,12 @@ on the [Releases](https://github.com/Kernel-Hunter/mudroom/releases/latest)
 page, each with a `.sha256`. The zip holds a folder with `mudroom.exe` and
 the Swift runtime and Visual C++ DLLs it loads, so Swift doesn't need to be
 installed. Keep the files together and put the folder on your PATH (copying
-`mudroom.exe` alone won't run without Swift installed). In PowerShell:
+`mudroom.exe` alone won't run without Swift installed). `mudroom-launcher.exe`
+is for winget, which starts programs through a symlink; you can ignore it.
+In PowerShell:
 
 ```powershell
-$v = '0.7.2'; $arch = 'x86_64'          # or 'arm64'
+$v = '0.7.3'; $arch = 'x86_64'          # or 'arm64'
 $name = "mudroom-$v-windows-$arch"
 Invoke-WebRequest "https://github.com/Kernel-Hunter/mudroom/releases/download/v$v/$name.zip" -OutFile "$env:TEMP\$name.zip"
 Get-FileHash "$env:TEMP\$name.zip"     # compare with $name.zip.sha256 on the release page
