@@ -270,6 +270,9 @@ struct InstallMethodTests {
         let zip = ["mudroom.exe", "LICENSE.txt", "swiftCore.dll", "Foundation.dll", "vcruntime140.dll"]
         #expect(detect(zipDir + "/mudroom.exe", windows: true, files: zip)
             == .releaseZip(directory: URL(fileURLWithPath: zipDir, isDirectory: true)))
+        // The zip also holds the launcher winget links to.
+        #expect(detect(zipDir + "/mudroom.exe", windows: true, files: zip + ["mudroom-launcher.exe"])
+            == .releaseZip(directory: URL(fileURLWithPath: zipDir, isDirectory: true)))
         // A shared tools folder, or another Swift program's runtime: not ours to replace.
         #expect(detect("/C:/tools/mudroom.exe", windows: true, files: zip + ["other.exe"]) == .source)
         #expect(detect("/C:/tools/mudroom.exe", windows: true, files: ["mudroom.exe", "swiftCore.dll", "Foundation.dll"]) == .source)

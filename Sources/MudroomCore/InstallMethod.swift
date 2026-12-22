@@ -47,13 +47,13 @@ public enum InstallMethod: Equatable, Sendable {
     }
 
     /// A folder unpacked from a release zip: mudroom.exe, its license and
-    /// the Swift runtime, and no other program. `mudroom update` replaces
+    /// the Swift runtime, and no other program than winget's launcher. `mudroom update` replaces
     /// files there, so a shared tools folder (other .exe files, or
     /// another Swift program's DLLs without our LICENSE.txt) doesn't count.
     static func isReleaseZipFolder(_ names: [String]) -> Bool {
         let lower = Set(names.map { $0.lowercased() })
         guard lower.isSuperset(of: ["mudroom.exe", "license.txt", "swiftcore.dll", "foundation.dll"]) else { return false }
-        return !lower.contains { $0.hasSuffix(".exe") && $0 != "mudroom.exe" }
+        return !lower.contains { $0.hasSuffix(".exe") && $0 != "mudroom.exe" && $0 != "mudroom-launcher.exe" }
     }
 
     /// The `brew` that installed the mudroom cask, if one did.
