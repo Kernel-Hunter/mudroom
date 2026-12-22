@@ -79,8 +79,11 @@ $link = (New-Item -ItemType SymbolicLink -Path (Join-Path $links 'mudroom.exe') 
 $r = run $link @('--version')
 $hex = '0x{0:X8}' -f $r.Code
 expect ($r.Code -eq 0 -and $r.Stdout.Trim() -eq $version) "$named through a symlink prints $version (got '$($r.Stdout.Trim())', exit $hex)"
-$r = run $link @('no such command')
-expect ($r.Code -ne 0 -and $r.Stderr -match 'no such command') "$named passes arguments, stderr and the exit code through (exit $($r.Code))"
+# An argument with spaces, so quoting has to survive; the direct run is the reference.
+$want = run $exe @('"no such command"')
+$r = run $link @('"no such command"')
+expect ($want.Code -ne 0 -and $r.Code -eq $want.Code -and $r.Stderr -eq $want.Stderr) "$named passes arguments, stderr and the exit code through (exit $($r.Code), direct $($want.Code))"
+Write-Host $r.Stderr
 
 # Take swiftCore.dll away and the exe must stop loading: the copy in the zip
 # is the one in use, not one found somewhere else.
