@@ -6,6 +6,22 @@
     <description>Updates for Mudroom.app. Made by scripts/appcast.sh; edit nothing by hand, the signature covers the whole file.</description>
     <language>en</language>
     <item>
+      <title>Mudroom 0.7.3</title>
+      <pubDate>Tue, 22 Dec 2026 17:10:51 GMT</pubDate>
+      <sparkle:version>187</sparkle:version>
+      <sparkle:shortVersionString>0.7.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://github.com/Kernel-Hunter/mudroom/releases/tag/v0.7.3</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[## What's Changed
+* Add a privacy policy by @Kernel-Hunter in https://github.com/Kernel-Hunter/mudroom/pull/19
+* Fix the winget install: add a launcher that starts through a symlink (0.7.3) by @Kernel-Hunter in https://github.com/Kernel-Hunter/mudroom/pull/21
+
+
+**Full Changelog**: https://github.com/Kernel-Hunter/mudroom/compare/v0.7.2...v0.7.3]]></description>
+      <enclosure url="https://github.com/Kernel-Hunter/mudroom/releases/download/v0.7.3/Mudroom-0.7.3.zip" length="4734757" type="application/octet-stream" sparkle:edSignature="5Uo5quCargD83Ae/nhPC9tV7TlR56mlI0IWubziX/oKx7k6u4myN0iEMjQxIlDozdAjwReEAVjb/3p/ZmioaCQ=="/>
+    </item>
+    <item>
       <title>Mudroom 0.7.2</title>
       <pubDate>Thu, 10 Dec 2026 02:33:07 GMT</pubDate>
       <sparkle:version>179</sparkle:version>
@@ -66,6 +82,6 @@
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: UHKjp/3cBXZCf6DzkGCyZNuhBhWulnnizSn8i2fztSxUH8Bth4tpurIxpdFSzWYdnbhTDKd4ciX1L06NQRj3AQ==
-length: 4780
+edSignature: 3TuztXuLmwlOgBzRl/Kf2jf3M3EDx6E8NKZM3HPLOzokPBMQM99lVb5mj9mRmm0emhYSX13OGAIL0Fy0AncEDg==
+length: 5969
 -->
