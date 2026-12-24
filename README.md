@@ -97,7 +97,13 @@ source](#build-from-source).
 
 ### Install on Windows
 
-CLI only, Windows 10/11 on x86_64 or arm64. With [Scoop](https://scoop.sh):
+CLI only, Windows 10/11 on x86_64 or arm64. With winget:
+
+```powershell
+winget install --id KernelHunter.Mudroom --exact
+```
+
+Or with [Scoop](https://scoop.sh):
 
 ```powershell
 scoop bucket add kernel-hunter https://github.com/Kernel-Hunter/scoop-bucket
@@ -119,7 +125,7 @@ Run `mudroom` from Windows Terminal or any console with VT support. See
 [Windows](#windows-1) for what is different from macOS and Linux.
 
 <details>
-<summary><b>Without Scoop: install from the release zip</b></summary>
+<summary><b>Without winget or Scoop: install from the release zip</b></summary>
 
 <br>
 
@@ -151,8 +157,7 @@ without the PATH line. `mudroom.exe` isn't code-signed; if Windows blocks it aft
 with Explorer, run `Get-ChildItem $dir | Unblock-File`.
 
 The Scoop and winget manifests are in [packaging/scoop](packaging/scoop)
-and [packaging/winget](packaging/winget). The winget package is waiting for
-review in the winget repository, so `winget install` doesn't find it yet.
+and [packaging/winget](packaging/winget).
 
 </details>
 
