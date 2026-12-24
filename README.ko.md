@@ -219,4 +219,4 @@ Mudroom이 도움이 되셨다면 스타를 눌러 주시면 다른 사람이 �
 
 MIT. [LICENSE](LICENSE)를 참고하세요.
 
-만든 사람은 [Karim Masmoudi](https://github.com/Kernel-Hunter)입니다. 다른 프로젝트는 [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/)에 있습니다.
+만든 사람은 [Karim Masmoudi](https://github.com/Kernel-Hunter)입니다. 다른 프로젝트는 [karimmasmoudi.com](https://karimmasmoudi.com/projects/)에 있습니다.

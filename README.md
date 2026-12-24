@@ -1810,5 +1810,5 @@ Translations are welcome, and so are corrections from native speakers, as pull r
 
 MIT. See [LICENSE](LICENSE).
 
-Built by [Karim Masmoudi](https://github.com/Kernel-Hunter). My other projects are at [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/).
+Built by [Karim Masmoudi](https://github.com/Kernel-Hunter). My other projects are at [karimmasmoudi.com](https://karimmasmoudi.com/projects/).
 

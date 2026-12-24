@@ -219,4 +219,4 @@ Les traductions sont les bienvenues, ainsi que les corrections de locuteurs nati
 
 MIT. Voir [LICENSE](LICENSE).
 
-Créé par [Karim Masmoudi](https://github.com/Kernel-Hunter). Mes autres projets sont sur [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/).
+Créé par [Karim Masmoudi](https://github.com/Kernel-Hunter). Mes autres projets sont sur [karimmasmoudi.com](https://karimmasmoudi.com/projects/).

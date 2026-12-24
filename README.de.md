@@ -219,4 +219,4 @@ Wenn dir Mudroom nützt, hilft ein Stern anderen, es zu finden.
 
 MIT. Siehe [LICENSE](LICENSE).
 
-Entwickelt von [Karim Masmoudi](https://github.com/Kernel-Hunter). Meine anderen Projekte findest du auf [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/).
+Entwickelt von [Karim Masmoudi](https://github.com/Kernel-Hunter). Meine anderen Projekte findest du auf [karimmasmoudi.com](https://karimmasmoudi.com/projects/).

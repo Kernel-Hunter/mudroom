@@ -219,4 +219,4 @@ CLI выбирает бэкенд через `--backend apple|docker|podman|auto
 
 MIT. См. [LICENSE](LICENSE).
 
-Автор: [Karim Masmoudi](https://github.com/Kernel-Hunter). Другие мои проекты находятся на [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/).
+Автор: [Karim Masmoudi](https://github.com/Kernel-Hunter). Другие мои проекты находятся на [karimmasmoudi.com](https://karimmasmoudi.com/projects/).

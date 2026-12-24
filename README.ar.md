@@ -219,4 +219,4 @@ flowchart TD
 
 MIT. راجع [LICENSE](LICENSE).
 
-من تطوير [Karim Masmoudi](https://github.com/Kernel-Hunter). مشاريعي الأخرى على [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/).
+من تطوير [Karim Masmoudi](https://github.com/Kernel-Hunter). مشاريعي الأخرى على [karimmasmoudi.com](https://karimmasmoudi.com/projects/).

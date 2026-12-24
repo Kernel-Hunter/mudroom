@@ -219,4 +219,4 @@ Mudroom が役に立ったら、スターを付けてもらえると、ほかの
 
 MIT。[LICENSE](LICENSE) を参照してください。
 
-作者は [Karim Masmoudi](https://github.com/Kernel-Hunter) です。ほかのプロジェクトは [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/) にあります。
+作者は [Karim Masmoudi](https://github.com/Kernel-Hunter) です。ほかのプロジェクトは [karimmasmoudi.com](https://karimmasmoudi.com/projects/) にあります。

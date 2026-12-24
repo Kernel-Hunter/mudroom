@@ -219,4 +219,4 @@ CLI 通过 `--backend apple|docker|podman|auto`（或 `MUDROOM_BACKEND`）选择
 
 MIT。见 [LICENSE](LICENSE)。
 
-作者 [Karim Masmoudi](https://github.com/Kernel-Hunter)。我的其他项目在 [karimmasmoudi.vercel.app](https://karimmasmoudi.vercel.app/projects/)。
+作者 [Karim Masmoudi](https://github.com/Kernel-Hunter)。我的其他项目在 [karimmasmoudi.com](https://karimmasmoudi.com/projects/)。
