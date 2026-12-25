@@ -64,7 +64,9 @@ public enum ProcessRunner {
         // its stdin on fails: `podman machine ssh` stops with "fork/exec
         // ssh.exe: The handle is invalid".
         let inURL = tmp.appendingPathComponent("mudroom-in-\(UUID().uuidString)")
-        _ = FileManager.default.createFile(atPath: inURL.path, contents: nil)
+        // Written in place: `createFile` goes through a rename, which fails now
+        // and then on Windows arm64 and only says so by returning false.
+        try Data().write(to: inURL)
         let inHandle = try FileHandle(forReadingFrom: inURL)
         defer {
             try? inHandle.close()
