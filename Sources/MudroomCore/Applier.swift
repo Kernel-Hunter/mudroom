@@ -958,7 +958,6 @@ public struct Applier {
             }
         }
         // Git objects next, and only ever back in: the refs need them.
-        let beforeObjects = report.conflicts.count
         for index in manifest.entries.indices.filter({ objects.contains(manifest.entries[$0].path) && !manifest.entries[$0].isUndone })
             .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
             let entry = manifest.entries[index]
@@ -976,7 +975,7 @@ public struct Applier {
                     try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
                     report.restored.append(entry.path)
                 }
-                if current == entry.applied, entry.path.hasSuffix("objects/info/alternates"), let backup = entry.backup {
+                if entry.path.hasSuffix("objects/info/alternates"), current.sha256 != nil, let backup = entry.backup {
                     try Self.addLines(of: bundle.appendingPathComponent(backup), to: project.appendingPathComponent(entry.path))
                 }
                 updated.entries[index].undone = true
@@ -984,7 +983,8 @@ public struct Applier {
                 report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
             }
         }
-        if report.conflicts.count > beforeObjects {
+        // Anything missing inside a .git stops undo before refs move.
+        if report.conflicts.contains(where: { Self.gitDirectory(of: $0.path) != nil }) {
             report.remaining = updated.remaining.count
             try Self.writeManifest(updated, to: bundle)
             return report

@@ -568,8 +568,8 @@ struct UndoGitTests {
         #expect(try read(f.project.appendingPathComponent("a.txt")) == "one\n")
     }
 
-    @Test("an alternates path the agent replaced is kept alongside the old one")
-    func replacedAlternates() throws {
+    @Test("an alternates path the agent replaced is kept alongside the old one", arguments: [false, true])
+    func replacedAlternates(edited: Bool) throws {
         let tmp = try TempDir()
         let first = try library(in: tmp, "first")
         let second = try library(in: tmp, "second")
@@ -590,6 +590,12 @@ struct UndoGitTests {
             try git($0, "commit", "-qm", "second")
         })
         try git(a.repo, "branch", "keep")
+        if edited {
+            // Another store added by hand after the apply.
+            let file = a.repo.appendingPathComponent(".git/objects/info/alternates")
+            try write(try read(file) + tmp.path("third").path + "\n", to: file)
+            try FileManager.default.createDirectory(at: tmp.path("third"), withIntermediateDirectories: true)
+        }
         #expect(try a.undo().conflicts.isEmpty)
         try git(a.repo, "cat-file", "-e", "keep:y.txt")
         try git(a.repo, "cat-file", "-e", "HEAD:x.txt")
