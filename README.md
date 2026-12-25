@@ -43,6 +43,10 @@ mudroom review last                             # pick files or hunks, press x t
 Your project isn't touched until you apply, and `mudroom undo last` takes it
 back. Linux, Windows and other install options are under [Install](#install).
 
+Coming from [container-use](https://github.com/dagger/container-use), which is
+now archived? [Moving from container-use](docs/from-container-use.md) maps its
+commands to Mudroom and lists what Mudroom doesn't do.
+
 ## Install
 
 The Mac app and CLI run on Apple-silicon Macs with macOS 26 or later. On
