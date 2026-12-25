@@ -484,7 +484,7 @@ struct Undo: ParsableCommand {
     @Argument(help: "Session id, unique prefix, or 'last'.")
     var session: String
 
-    @Flag(help: "Restore even paths that changed again after the apply.")
+    @Flag(help: "Restore even paths that changed again after the apply. Never moves HEAD or a branch you moved since.")
     var force = false
 
     func run() throws {
@@ -500,7 +500,9 @@ struct Undo: ParsableCommand {
             print("saved      your later version of \(TextLines.visible(p)) to \(url.path)")
         }
         for i in report.conflicts { print("CONFLICT   \(i)") }
-        if report.remaining > 0 {
+        if !report.gitKept.isEmpty {
+            print("\n\(report.gitKept.joined(separator: ", ")) was not restored, so your commits and staged work are safe. See CONFLICT above.")
+        } else if report.remaining > 0 {
             print("\n\(report.remaining) path(s) of this apply were not restored. Put them back as they were after the apply and run undo again, or use --force.")
         }
         // Undone only when nothing applied is left in the project.
