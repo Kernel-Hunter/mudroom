@@ -30,6 +30,8 @@ public struct RollbackEntry: Codable, Sendable, Equatable {
     /// copy and work/, so it also holds changes that aren't this session's.
     /// A later apply merges again instead of writing work/ over it.
     public var merged: Bool?
+    /// A git index that was written: `GitUndo.indexDigest` of it.
+    public var index: String?
 
     public init(path: String, prior: FileNode, applied: FileNode, backup: String? = nil, hunks: [Int]? = nil) {
         self.path = path
@@ -90,6 +92,9 @@ public struct UndoReport: Sendable {
     /// With `force`: files changed after the apply, copied here (inside the
     /// rollback bundle) before undo replaced them.
     public var savedAside: [String: URL] = [:]
+    /// `.git` directories that changed since the apply in a way undo can't
+    /// reverse safely. Nothing at all was undone.
+    public var gitKept: [String] = []
 }
 
 /// What a person looked at: each path's before and after state at review
@@ -464,6 +469,14 @@ public struct Applier {
 
         let bundle = try makeBundleDirectory()
         report.bundle = bundle
+        // Before anything is written, for undo to compare with.
+        let gitDirs = Set((planned.map(\.change.path) + textPlans.map(\.change.path) + Array(renamedAway)).compactMap(Self.gitDirectory))
+        if !gitDirs.isEmpty {
+            let record = Dictionary(uniqueKeysWithValues: gitDirs.compactMap { dir in
+                GitUndo.scan(project.appendingPathComponent(dir)).map { (dir, $0) }
+            })
+            try JSONEncoder().encode(record).writeAtomically(to: bundle.appendingPathComponent(GitUndo.recordName))
+        }
         let journal = try Journal(bundle: bundle)
         var entries: [RollbackEntry] = []
         defer {
@@ -558,7 +571,9 @@ public struct Applier {
                 default:
                     // Bytes first, checked, into the bundle; then the project.
                     let staged: URL? = if case .file = after { try stage(change) } else { nil }
-                    let i = try record(try backup(change.path, prior: real, applied: after, bundle: bundle))
+                    var entry = try backup(change.path, prior: real, applied: after, bundle: bundle)
+                    entry.index = staged.flatMap { Self.indexDigest(change.path, $0) }
+                    let i = try record(entry)
                     let aside = change.kind == .typeChanged ? try moveAside(target, node: real) : nil
                     do {
                         try place(after, staged: staged, at: target, deferredDirModes: &deferredDirModes, path: change.path)
@@ -599,6 +614,7 @@ public struct Applier {
                 }
                 entry.hunks = plan.hunks
                 entry.merged = plan.merged ? true : nil
+                entry.index = Self.indexDigest(plan.change.path, staged)
                 let i = try record(entry)
                 try placeFile(from: staged, to: target, mode: mode, consume: true)
                 done(i, applied: try FileNode.read(at: target))
@@ -656,6 +672,21 @@ public struct Applier {
         return parallelMap(paths) {
             (try? FileNode.read(at: root.appendingPathComponent($0))) ?? .unreadable(reason: "lstat failed")
         }
+    }
+
+    /// Appends the lines of `old` that `file` doesn't have.
+    private static func addLines(of old: URL, to file: URL) throws {
+        var text = try String(contentsOf: file, encoding: .utf8)
+        let have = Set(text.split(whereSeparator: \.isNewline))
+        let missing = try String(contentsOf: old, encoding: .utf8).split(whereSeparator: \.isNewline).filter { !have.contains($0) }
+        guard !missing.isEmpty else { return }
+        if !text.hasSuffix("\n") { text += "\n" }
+        try Data((text + missing.joined(separator: "\n") + "\n").utf8).writeAtomically(to: file)
+    }
+
+    private static func indexDigest(_ path: String, _ file: URL) -> String? {
+        guard gitDirectory(of: path) != nil, (path as NSString).lastPathComponent == "index" else { return nil }
+        return (try? Data(contentsOf: file)).flatMap(GitUndo.indexDigest)
     }
 
     // MARK: - Hunks
@@ -874,7 +905,8 @@ public struct Applier {
 
     /// Restores the most recent apply not yet (fully) undone. Paths that
     /// changed after the apply are left alone and stay in the bundle, so a
-    /// later undo can still restore them once they're back.
+    /// later undo can still restore them once they're back. `.git`
+    /// directories follow the stricter rules in `GitUndo`.
     public func undo(force: Bool = false) throws -> UndoReport {
         try withLocks { try undoLocked(force: force) }
     }
@@ -887,8 +919,96 @@ public struct Applier {
         var report = UndoReport()
         var dirModes: [(String, UInt16)] = []
         var updated = manifest
-        for index in manifest.entries.indices.reversed() where !manifest.entries[index].isUndone {
+        // `.git` first: if one can't be undone, nothing in the project is.
+        let record = (try? Data(contentsOf: bundle.appendingPathComponent(GitUndo.recordName)))
+            .flatMap { try? JSONDecoder().decode([String: GitUndo.Listing].self, from: $0) } ?? [:]
+        var overwrite = Set<String>(), objects = Set<String>(), scratch = Set<String>()
+        for dir in Set(manifest.remaining.compactMap { Self.gitDirectory(of: $0.path) }).sorted() {
+            // Bundles from older versions have no record: compare with base/.
+            let before = record[dir] ?? GitUndo.scan(handle.base.appendingPathComponent(dir)) ?? [:]
+            let verdict = GitUndo.review(dir, entries: manifest.entries, before: before, project: project,
+                                         base: handle.base, bundle: bundle, force: force)
+            if let why = verdict.refusal {
+                report.gitKept.append(dir)
+                report.conflicts.append(PathIssue(path: dir, reason: why))
+            }
+            overwrite.formUnion(verdict.overwrite)
+            objects.formUnion(verdict.objects)
+            scratch.formUnion(verdict.scratch)
+        }
+        if !report.gitKept.isEmpty {
+            report.remaining = manifest.remaining.count
+            return report
+        }
+        // Folders the apply deleted come back first, parents first: what
+        // goes back into them, a repository's own .git included, needs them.
+        for index in manifest.entries.indices.filter({ !manifest.entries[$0].isUndone && manifest.entries[$0].prior.isDirectory })
+            .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
             let entry = manifest.entries[index]
+            var cache: [String: String?] = [:]
+            guard unsafeAncestor(of: entry.path, cache: &cache) == nil,
+                  let current = try? FileNode.read(at: project.appendingPathComponent(entry.path)),
+                  !current.isDirectory, current == entry.applied || current == .absent else { continue }
+            do {
+                try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
+                updated.entries[index].undone = true
+                report.restored.append(entry.path)
+            } catch {
+                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
+            }
+        }
+        // Git objects next, and only ever back in: the refs need them.
+        for index in manifest.entries.indices.filter({ objects.contains(manifest.entries[$0].path) && !manifest.entries[$0].isUndone })
+            .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
+            let entry = manifest.entries[index]
+            do {
+                var cache: [String: String?] = [:]
+                if let bad = unsafeAncestor(of: entry.path, cache: &cache) {
+                    throw MudroomError.invalid("\(bad) in the project is not a plain directory")
+                }
+                let current = try FileNode.read(at: project.appendingPathComponent(entry.path))
+                // Not alternates: lines added there may be needed by now, so the
+                // old ones only go back alongside.
+                let overwritten = current == entry.applied && current != entry.prior && entry.prior.sha256 != nil
+                    && !entry.path.hasSuffix("objects/info/alternates")
+                if (current == .absent && entry.prior != .absent) || overwritten {
+                    try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
+                    report.restored.append(entry.path)
+                }
+                if entry.path.hasSuffix("objects/info/alternates"), current.sha256 != nil, let backup = entry.backup {
+                    try Self.addLines(of: bundle.appendingPathComponent(backup), to: project.appendingPathComponent(entry.path))
+                }
+                updated.entries[index].undone = true
+            } catch {
+                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
+            }
+        }
+        // Anything missing inside a .git stops undo before refs move.
+        if report.conflicts.contains(where: { Self.gitDirectory(of: $0.path) != nil }) {
+            report.remaining = updated.remaining.count
+            try Self.writeManifest(updated, to: bundle)
+            return report
+        }
+        // Otherwise the apply is reversed step by step, except that refs
+        // which only change value go back first, then HEAD: if one can't be
+        // written, nothing it depends on has been removed yet.
+        func rank(_ i: Int) -> Int {
+            let entry = manifest.entries[i]
+            guard let (_, rel) = GitUndo.split(entry.path) else { return 3 }
+            let head = rel == "HEAD" || rel.hasSuffix("/HEAD")
+            var cache: [String: String?] = [:]
+            guard head || rel.hasSuffix("packed-refs") || "/\(rel)".contains("/refs/"), entry.prior.sha256 != nil,
+                  unsafeAncestor(of: entry.path, cache: &cache) == nil,
+                  (try? FileNode.read(at: project.appendingPathComponent(entry.path)))?.isDirectory == false else { return 2 }
+            return head ? 1 : 0
+        }
+        let ranks = manifest.entries.indices.map(rank)
+        let order = manifest.entries.indices.sorted { ranks[$0] != ranks[$1] ? ranks[$0] < ranks[$1] : $0 > $1 }
+        var gitFailed = false
+        for index in order where !updated.entries[index].isUndone && !gitFailed {
+            let entry = manifest.entries[index]
+            let inGit = Self.gitDirectory(of: entry.path) != nil
+            if objects.contains(entry.path) { continue }
             let target = project.appendingPathComponent(entry.path)
             do {
                 var cache: [String: String?] = [:]
@@ -897,14 +1017,23 @@ public struct Applier {
                 }
                 let current = try FileNode.read(at: target)
                 let interrupted = entry.pending == true && current == .absent
-                if current != entry.applied && current != entry.prior && !interrupted && !force {
+                let moved = current != entry.applied && current != entry.prior && !interrupted
+                if moved && scratch.contains(entry.path) {
+                    updated.entries[index].undone = true  // newer than the apply: keep it
+                    continue
+                }
+                // Inside .git, `GitUndo.review` has already judged the change.
+                if moved && !force && !inGit {
                     report.conflicts.append(PathIssue(
                         path: entry.path,
                         reason: "changed after apply (expected \(describe(entry.applied)), found \(describe(current)))"))
                     continue
                 }
-                if current != entry.prior {
-                    if case .file = current, current != entry.applied {
+                if inGit, entry.prior == .absent, current.isDirectory {
+                    // Kept if git has since put something in it.
+                    _ = rmdir(target.path)
+                } else if current != entry.prior {
+                    if case .file = current, current != entry.applied, !inGit || overwrite.contains(entry.path) {
                         // --force: keep the edit made after the apply, never just drop it.
                         let dest = bundle.appendingPathComponent("forced/" + entry.path)
                         try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -917,7 +1046,9 @@ public struct Applier {
                 updated.entries[index].undone = true
                 report.restored.append(entry.path)
             } catch {
-                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
+                gitFailed = Self.gitDirectory(of: entry.path) != nil
+                let stopped = gitFailed ? " (undo stopped here; fix this and run it again)" : ""
+                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)" + stopped))
             }
         }
         for (path, mode) in dirModes.sorted(by: { $0.0 > $1.0 }) {

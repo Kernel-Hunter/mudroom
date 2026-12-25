@@ -448,6 +448,10 @@ final class ReviewModel {
     static func undoBanner(_ report: UndoReport, more: Bool) -> ResultBanner {
         let r = report.restored.count, c = report.conflicts.count
         let paths = { (n: Int) in n == 1 ? "1 path" : "\(n) paths" }
+        if !report.gitKept.isEmpty {
+            let why = report.conflicts.filter { report.gitKept.contains($0.path) }.map(\.description).joined(separator: "\n")
+            return .init(style: .warning, title: "Nothing was undone", detail: why, offerUndo: false)
+        }
         if c > 0 {
             // Conflicted paths stay in the bundle: undo again once they're back.
             let kept = "\(paths(c)) changed in your project after the apply, so Mudroom left \(c == 1 ? "it" : "them") as \(c == 1 ? "it is" : "they are")."
