@@ -1,17 +1,29 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 import Foundation
 
-/// What `undo` may do inside a `.git` directory. Rolling back path by path
+/// Whether `undo` may touch a `.git` directory. Rolling back path by path
 /// isn't enough there: the files depend on each other, and git adds files
-/// Mudroom never wrote. So:
-/// - object files are never deleted (a later commit, branch or reflog may
-///   need them), only put back if something removed them;
-/// - if HEAD, a ref, the index or a setting changed since the apply, the
-///   whole `.git` is left as it is;
-/// - `--force` may replace a changed index or setting (a copy is saved),
+/// Mudroom never wrote. So the whole directory is compared with what the apply
+/// left, before anything in the project is written:
+/// - if HEAD, a ref the apply wrote, packed-refs, the index or an operation in
+///   progress differs, or objects are gone, nothing at all is undone;
+/// - `--force` may replace a changed index, config or hook (a copy is saved),
 ///   never HEAD or a ref;
-/// - reflogs and scratch files that moved on stay as they are.
+/// - objects are never deleted; reflogs and scratch files that moved on stay;
+/// - a repository the apply created is removed only if nothing has touched it.
 enum GitUndo {
-    enum Kind { case object, ref, index, scratch, other }
+    /// File in a rollback bundle: each git directory as it was before the apply.
+    static let recordName = "git.json"
+    /// Path inside a git directory -> what's there (a hash; "" for objects).
+    typealias Listing = [String: String]
+
+    enum Kind { case object, scratch, looseRef, setting, index, head, other }
 
     /// "sub/.git/refs/heads/x" -> ("sub/.git", "refs/heads/x").
     static func split(_ path: String) -> (dir: String, rel: String)? {
@@ -19,119 +31,179 @@ enum GitUndo {
         return (dir, String(path.split(separator: "/").joined(separator: "/").dropFirst(dir.count + 1)))
     }
 
-    static func kind(_ rel: String) -> Kind {
-        var parts = rel.split(separator: "/").map(String.init)
-        // A submodule's or linked worktree's own git directory.
-        if parts.first == "modules", parts.count > 2 {
-            let start = parts.indices.dropFirst(2).first { ["objects", "lfs", "refs", "logs", "reftable"].contains(parts[$0]) }
-            parts = Array(parts[(start ?? parts.count - 1)...])
-        } else if parts.first == "worktrees", parts.count > 2 {
-            parts.removeFirst(2)
-        }
-        guard let first = parts.first else { return .other }
-        switch first {
-        case "objects": return parts == ["objects", "info", "alternates"] ? .other : .object
-        case "lfs": return parts.count > 1 && parts[1] == "objects" ? .object : .other
-        case "logs": return .scratch
-        case "COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD": return .scratch
-        case "refs", "reftable", "HEAD", "packed-refs": return .ref
-        case "index": return parts.count == 1 ? .index : .other
-        default: return .other
+    /// Submodules' own git directories under modules/, told apart by their
+    /// files: a submodule's folder may be named `logs` or `objects`.
+    static func moduleRoots(_ gitDir: URL, files: some Sequence<String>) -> [String] {
+        files.filter { $0.hasPrefix("modules/") && $0.hasSuffix("/HEAD") }.map { String($0.dropLast(5)) }.filter { root in
+            ["objects", "commondir"].contains { FileManager.default.fileExists(atPath: gitDir.appendingPathComponent(root + "/" + $0).path) }
         }
     }
 
-    /// What to remember about a file the apply is writing, so a later undo can
-    /// tell whether git has moved on: the index's entries, or a ref's line.
-    static func content(of path: String, at file: URL) -> String? {
-        guard let (_, rel) = split(path) else { return nil }
-        let kind = kind(rel)
-        guard kind == .index || kind == .ref, rel != "packed-refs", let data = try? Data(contentsOf: file) else { return nil }
-        if kind == .index { return indexDigest(data) }
-        return String(decoding: data.prefix(256), as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init)
+    static func kind(_ rel: String, roots: [String] = []) -> Kind {
+        var inner = Substring(rel)
+        if let root = roots.filter({ rel.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) {
+            inner = inner.dropFirst(root.count + 1)
+        }
+        var parts = inner.split(separator: "/").map(String.init)
+        if parts.first == "worktrees", parts.count > 2 { parts.removeFirst(2) }
+        guard let first = parts.first else { return .other }
+        switch first {
+        case "objects": return parts == ["objects", "info", "alternates"] ? .setting : .object
+        case "lfs": return parts.count > 1 && parts[1] == "objects" ? .object : .other
+        case "logs", "COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD": return .scratch
+        case "refs": return .looseRef
+        case "config", "config.worktree", "hooks", "info", "description": return .setting
+        case "index": return parts.count == 1 ? .index : .other
+        case "packed-refs", "reftable", "rebase-merge", "rebase-apply", "sequencer": return .head
+        default: return first == "HEAD" || first.hasSuffix("_HEAD") ? .head : .other
+        }
+    }
+
+    /// Every file of a git directory, leaving out reflogs and scratch files.
+    /// Empty if there's none; nil if it can't be read.
+    static func scan(_ gitDir: URL) -> Listing? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: gitDir.path) else { return [:] }
+        guard let found = try? fm.subpathsOfDirectory(atPath: gitDir.path) else { return nil }
+        let names = found.map { $0.replacingOccurrences(of: "\\", with: "/") }
+        let roots = moduleRoots(gitDir, files: names)
+        var listing: Listing = [:]
+        for rel in names where !rel.hasPrefix("fsmonitor--daemon") && !rel.hasSuffix(".DS_Store") {
+            let kind = kind(rel, roots: roots)
+            if kind == .scratch { continue }
+            let url = gitDir.appendingPathComponent(rel)
+            // Objects are named by their content, and packs are big: don't read them.
+            if kind == .object {
+                var isDirectory: ObjCBool = false
+                if fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue { listing[rel] = "" }
+                continue
+            }
+            switch try? FileNode.read(at: url) {
+            case .file(_, _, let sha):
+                listing[rel] = kind == .index ? (try? Data(contentsOf: url)).flatMap(indexDigest) ?? sha : sha
+            case .symlink(let target): listing[rel] = "link:" + target
+            case nil: return nil
+            default: continue
+            }
+        }
+        return listing
     }
 
     // MARK: - Review
 
-    struct Review {
-        /// Git directories to leave alone, with why.
-        var kept: [String: String] = [:]
+    struct Verdict {
+        /// Why nothing may be undone; nil if it may.
+        var refusal: String?
         /// Changed paths `--force` replaces, after saving a copy.
         var overwrite: Set<String> = []
+        /// Entry paths that are git objects, or reflogs and scratch files.
+        var objects: Set<String> = []
+        var scratch: Set<String> = []
     }
 
-    /// Decides, before anything is written, what may be restored in each
-    /// `.git` directory among `entries` (the ones not undone yet).
-    static func review(_ entries: [RollbackEntry], project: URL, bundle: URL, force: Bool) -> Review {
-        var review = Review()
-        var changed: [String: [(rel: String, kind: Kind)]] = [:]
-        /// True if packed-refs is exactly what this apply wrote.
-        func packedIsOurs(_ path: String) -> Bool {
-            guard let e = entries.first(where: { $0.path == path }), e.applied != .absent else { return false }
-            return (try? FileNode.read(at: project.appendingPathComponent(path))) == e.applied
-        }
-        for entry in entries {
-            guard let (dir, rel) = split(entry.path) else { continue }
-            let kind = kind(rel)
-            guard kind != .object, kind != .scratch else { continue }
-            let target = project.appendingPathComponent(entry.path)
-            let current = (try? FileNode.read(at: target)) ?? .unreadable(reason: "lstat failed")
-            if entry.pending == true && current == .absent { continue }
-            // Directories hold nothing of their own.
-            if (entry.prior.isDirectory || entry.applied.isDirectory) && (current == .absent || current.isDirectory) { continue }
+    private struct Problem {
+        let rel: String
+        let why: String
+        let forceable: Bool
+    }
 
-            var same = current == entry.applied || current == entry.prior
-            // `git pack-refs` and `gc` move a ref's value out of its file.
-            if kind == .ref, current == .absent, let at = entry.path.range(of: "/refs/") {
-                let packed = entry.path[..<at.lowerBound] + "/packed-refs"
-                if !packedIsOurs(String(packed)),
-                   packedNames(project.appendingPathComponent(String(packed))).contains(String(entry.path[entry.path.index(after: at.lowerBound)...])) {
-                    same = false
+    /// Decides, before anything is written, whether the entries in git
+    /// directory `dir` may be rolled back. `before` is the directory as it was
+    /// before the apply, `base` the session's copy of the project.
+    static func review(_ dir: String, entries: [RollbackEntry], before: Listing, project: URL, base: URL,
+                       bundle: URL, force: Bool) -> Verdict {
+        var verdict = Verdict()
+        let gitDir = project.appendingPathComponent(dir)
+        guard let now = scan(gitDir) else {
+            verdict.refusal = "left as it is: it can't be read, so nothing was undone."
+            return verdict
+        }
+        let roots = moduleRoots(gitDir, files: Set(now.keys).union(before.keys))
+        let written = Dictionary(grouping: entries.filter { split($0.path)?.dir == dir }, by: { split($0.path)!.rel })
+        // The apply made this repository, so undo would take HEAD away from it.
+        let created = written["HEAD"]?.contains { $0.prior == .absent } == true
+        var problems: [Problem] = []
+        for rel in Set(now.keys).union(before.keys).union(written.keys).sorted() where !rel.isEmpty {
+            let kind = kind(rel, roots: roots)
+            let mine = written[rel] ?? []
+            if kind == .object { mine.forEach { verdict.objects.insert($0.path) } }
+            if kind == .scratch {
+                mine.forEach { verdict.scratch.insert($0.path) }
+                continue
+            }
+            if mine.isEmpty {
+                if kind == .object {
+                    if before[rel] != nil && now[rel] == nil {
+                        problems.append(Problem(rel: rel, why: "was removed since the apply", forceable: false))
+                    }
+                } else if now[rel] != before[rel] && (created || (kind != .looseRef && kind != .setting)) {
+                    // A branch the user made, or a config change, isn't
+                    // touched by undo and can stay.
+                    problems.append(Problem(rel: rel, why: "changed after the apply", forceable: !created && kind == .index))
                 }
+                continue
             }
+            let target = project.appendingPathComponent(mine[0].path)
+            let current = (try? FileNode.read(at: target)) ?? .unreadable(reason: "lstat failed")
+            #if !os(Windows)
+            let folder = target.deletingLastPathComponent().path
+            if kind != .object && !mine.contains(where: { current == $0.prior })
+                && FileManager.default.fileExists(atPath: folder) && access(folder, W_OK) != 0 {
+                problems.append(Problem(rel: rel, why: "is in a folder that can't be written", forceable: false))
+                continue
+            }
+            #endif
+            if kind == .object { continue }
+            if mine.contains(where: { current == $0.applied || current == $0.prior || ($0.pending == true && current == .absent) }) { continue }
+            // Directories hold nothing of their own.
+            if mine.allSatisfy({ $0.prior.isDirectory || $0.applied.isDirectory }) && (current == .absent || current.isDirectory) { continue }
             // `git status` rewrites the index without changing what's in it.
-            if !same, kind == .index, let data = try? Data(contentsOf: target), let now = indexDigest(data) {
-                let backup = entry.backup.flatMap { try? Data(contentsOf: bundle.appendingPathComponent($0)) }
-                same = now == entry.content || now == backup.flatMap(indexDigest)
-            }
-            if !same {
-                if force && kind != .ref { review.overwrite.insert(entry.path) } else { changed[dir, default: []].append((rel, kind)) }
-            }
+            if kind == .index, let digest = now[rel], mine.contains(where: { e in
+                digest == e.index || digest == e.backup.flatMap { try? Data(contentsOf: bundle.appendingPathComponent($0)) }.flatMap(indexDigest)
+            }) { continue }
+            let forceable = !created && (kind == .index || kind == .setting || kind == .other)
+            if force && forceable { verdict.overwrite.insert(mine[0].path) }
+            problems.append(Problem(rel: rel, why: "changed after the apply", forceable: forceable))
         }
-        for (dir, paths) in changed {
-            review.kept[dir] = reason(paths, entries: entries.filter { split($0.path)?.dir == dir })
+        if let first = problems.first(where: { !$0.forceable }) ?? problems.first, !(force && problems.allSatisfy(\.forceable)) {
+            var text = "left as it is: \(first.rel) \(first.why), so undoing could lose your work or break the repository. Nothing was undone."
+            if problems.allSatisfy(\.forceable) {
+                text += " --force undoes it anyway, after saving a copy of what it replaces."
+            } else if dir == ".git", let command = command(entries, base: base, bundle: bundle) {
+                text += " To go back to before the apply with git instead: \(command)."
+            } else {
+                text += " Use git to take the repository back yourself."
+            }
+            verdict.refusal = text
         }
-        return review
+        return verdict
     }
 
-    private static func reason(_ changed: [(rel: String, kind: Kind)], entries: [RollbackEntry]) -> String {
-        let first = changed.first { $0.kind == .ref } ?? changed[0]
-        let what = "left as it is: \(first.rel) changed after the apply, so restoring it could lose your work."
-        guard first.kind == .ref else { return what + " --force replaces it, after saving a copy." }
-        return what + " To undo it anyway, keep your work on a branch (git branch my-work), put the repository back where the apply left it"
-            + (command(entries).map { " (\($0))" } ?? "") + ", then run undo again."
-    }
-
-    /// The git command back to the applied commit, when one branch moved. Only
-    /// names that are safe to paste into a shell: the agent chose them.
-    private static func command(_ entries: [RollbackEntry]) -> String? {
+    /// The git commands back to the commit before the apply, when one branch
+    /// moved. Only names that are safe to paste into a shell: the agent may
+    /// have chosen them.
+    private static func command(_ entries: [RollbackEntry], base: URL, bundle: URL) -> String? {
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-")
+        let packed = packedRefs(base.appendingPathComponent(".git/packed-refs"))
         let branches = entries.compactMap { e -> (String, String)? in
-            guard let rel = split(e.path)?.rel, rel.hasPrefix("refs/heads/"), let sha = e.content,
+            guard let (dir, rel) = split(e.path), dir == ".git", rel.hasPrefix("refs/heads/") else { return nil }
+            let loose = e.backup.flatMap { try? String(contentsOf: bundle.appendingPathComponent($0), encoding: .utf8) }
+            guard let sha = (loose ?? packed[rel])?.trimmingCharacters(in: .whitespacesAndNewlines),
                   sha.count >= 40, sha.allSatisfy(\.isHexDigit) else { return nil }
             let name = String(rel.dropFirst("refs/heads/".count))
             guard !name.hasPrefix("-"), name.unicodeScalars.allSatisfy(safe.contains) else { return nil }
             return (name, sha)
         }
         guard branches.count == 1, let (name, sha) = branches.first else { return nil }
-        return "git switch \(name), then git reset --keep \(sha.prefix(12))"
+        return "git switch \(name), git branch my-work, then git reset --keep \(sha.prefix(12))"
     }
 
-    static func packedNames(_ file: URL) -> Set<String> {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return Set(String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line in
+    private static func packedRefs(_ file: URL) -> [String: String] {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
+        return text.split(whereSeparator: \.isNewline).reduce(into: [:]) { refs, line in
             let fields = line.split(separator: " ")
-            return fields.count == 2 && !line.hasPrefix("#") ? String(fields[1]) : nil
-        })
+            if fields.count == 2 && !line.hasPrefix("#") { refs[String(fields[1])] = String(fields[0]) }
+        }
     }
 
     // MARK: - Index

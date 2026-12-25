@@ -308,8 +308,8 @@ puts a sandbox and a review step between the agent and your project.
   side-by-side diffs, a checkbox per file and per hunk. Your own edits since
   the start are flagged, never overwritten.
 - **Undo and snapshots.** Any apply can be undone in one step, even one
-  killed halfway. If you have used git since applying `.git` changes, undo
-  leaves `.git` alone and tells you how to get back. Snapshots taken every 5
+  killed halfway. If you applied `.git` changes and have used git since,
+  undo changes nothing and tells you why. Snapshots taken every 5
   minutes show what changed after any point.
 - **Any agent, your sign-in.** Five agents set up for you, or any command.
   Sign in with your Claude account, the ChatGPT and Google logins you

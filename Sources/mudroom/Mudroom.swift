@@ -501,7 +501,7 @@ struct Undo: ParsableCommand {
         }
         for i in report.conflicts { print("CONFLICT   \(i)") }
         if !report.gitKept.isEmpty {
-            print("\n\(report.gitKept.joined(separator: ", ")) was not restored, so your commits and staged work are safe. See CONFLICT above.")
+            print("\nNothing was undone, so your commits and staged work are safe. See CONFLICT above.")
         } else if report.remaining > 0 {
             print("\n\(report.remaining) path(s) of this apply were not restored. Put them back as they were after the apply and run undo again, or use --force.")
         }

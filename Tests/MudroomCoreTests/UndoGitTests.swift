@@ -54,8 +54,19 @@ struct UndoGitTests {
         try git(repo, "status", "--porcelain")
     }
 
-    func gitFiles(_ repo: URL) throws -> [String: FileNode] {
-        try TreeSnapshot.scan(repo.appendingPathComponent(".git")).nodes.filter { !$0.value.isDirectory }
+    /// Every file in the project, .git included.
+    func everything(_ repo: URL) throws -> [String: FileNode] {
+        try TreeSnapshot.scan(repo).nodes.filter { !$0.value.isDirectory }
+    }
+
+    /// Undo refuses, even forced, and not one byte of the project changes.
+    func refuses(_ a: Applied, _ why: String = "") throws {
+        let before = try everything(a.repo)
+        for force in [false, true] {
+            let report = try a.undo(force: force)
+            #expect(report.gitKept == [".git"], "\(why) force=\(force): \(report.conflicts) \(report.restored)")
+            #expect(try everything(a.repo) == before, "\(why) force=\(force)")
+        }
     }
 
     @Test("a commit made after the apply: .git is left alone, with and without --force", arguments: [false, true])
@@ -63,33 +74,34 @@ struct UndoGitTests {
         let a = try applied()
         try commit(a.repo, "b.txt", "mine\n")
         let mine = try git(a.repo, "rev-parse", "HEAD")
-        let before = try gitFiles(a.repo)
+        let before = try everything(a.repo)
 
         let report = try a.undo(force: force)
         #expect(report.gitKept == [".git"])
         #expect(report.conflicts.map(\.path) == [".git"])
-        #expect(report.conflicts.first?.reason.contains("git reset --keep \(a.agent.prefix(12))") == true,
+        #expect(report.conflicts.first?.reason.contains("git reset --keep \(a.base.prefix(12))") == true,
                 "\(report.conflicts)")
-        #expect(report.remaining > 0)
-        #expect(try gitFiles(a.repo) == before)
+        #expect(report.restored.isEmpty && report.savedAside.isEmpty && report.remaining > 0)
+        #expect(try everything(a.repo) == before)
         #expect(try git(a.repo, "rev-parse", "HEAD") == mine)
         try healthy(a.repo)
     }
 
-    @Test("the way out the message gives works: keep the commits, reset the branch, undo again")
-    func recovery() throws {
+    @Test("the way out the message gives works, with and without gc", arguments: [false, true])
+    func recovery(gc: Bool) throws {
         let a = try applied()
         try commit(a.repo, "b.txt", "mine\n")
+        if gc { try git(a.repo, "gc", "-q") }
         let mine = try git(a.repo, "rev-parse", "HEAD")
-        _ = try a.undo()
+        let reason = try #require(try a.undo().conflicts.first?.reason)
+        #expect(reason.contains("git switch main"), "\(reason)")
 
+        try git(a.repo, "switch", "-q", "main")
         try git(a.repo, "branch", "my-work")
-        try git(a.repo, "reset", "-q", "--keep", a.agent)
-        let report = try a.undo()
-        #expect(report.conflicts.isEmpty, "\(report.conflicts)")
-        #expect(report.remaining == 0)
-        #expect(try git(a.repo, "rev-parse", "main") == a.base)
+        try git(a.repo, "reset", "-q", "--keep", String(a.base.prefix(12)))
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
         #expect(try git(a.repo, "rev-parse", "my-work") == mine)
+        #expect(try read(a.repo.appendingPathComponent("a.txt")) == "one\n")
         try healthy(a.repo)
     }
 
@@ -124,12 +136,12 @@ struct UndoGitTests {
         let a = try applied()
         try write("new\n", to: a.repo.appendingPathComponent("new.txt"))
         try git(a.repo, "add", "new.txt")
-        let before = try gitFiles(a.repo)
+        let before = try everything(a.repo)
 
         let refused = try a.undo()
         #expect(refused.gitKept == [".git"])
         #expect(refused.conflicts.first?.reason.contains("--force") == true, "\(refused.conflicts)")
-        #expect(try gitFiles(a.repo) == before)
+        #expect(try everything(a.repo) == before)
 
         let forced = try a.undo(force: true)
         #expect(forced.conflicts.isEmpty, "\(forced.conflicts)")
@@ -192,6 +204,164 @@ struct UndoGitTests {
         }
     }
 
+    @Test("switching to a branch the apply added, or to a new one, blocks undo")
+    func headMoved() throws {
+        let added = try applied(work: {
+            try git($0, "branch", "feature")
+            try commit($0, "a.txt", "agent\n")
+        })
+        try git(added.repo, "switch", "-q", "feature")
+        try refuses(added, "switched to the added branch")
+        try healthy(added.repo)
+
+        let new = try applied()
+        try git(new.repo, "switch", "-qc", "mine")
+        try refuses(new, "switch -c")
+    }
+
+    @Test("merging the agent's branch after the apply blocks undo")
+    func mergedAgentBranch() throws {
+        let a = try applied(work: {
+            try git($0, "switch", "-qc", "feature")
+            try commit($0, "new.txt", "agent\n")
+            try git($0, "switch", "-q", "main")
+        })
+        try git(a.repo, "merge", "-q", "--squash", "feature")
+        try refuses(a, "squash merge")
+        try git(a.repo, "commit", "-qm", "squashed")
+        let mine = try git(a.repo, "rev-parse", "HEAD")
+        #expect(try a.undo().gitKept == [".git"])
+        // Forced, only the index is replaced; the user's commit stays.
+        #expect(try a.undo(force: true).conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == mine)
+        try healthy(a.repo)
+    }
+
+    @Test("an operation left in progress, or a new worktree, blocks undo")
+    func inProgress() throws {
+        let merge = try applied()
+        try git(merge.repo, "switch", "-qc", "side", merge.base)
+        try commit(merge.repo, "side.txt", "side\n")
+        try git(merge.repo, "switch", "-q", "main")
+        try git(merge.repo, "merge", "--no-commit", "--no-ff", "side")
+        try refuses(merge, "merge --no-commit")
+
+        let locked = try applied()
+        try write("", to: locked.repo.appendingPathComponent(".git/index.lock"))
+        try refuses(locked, "index.lock")
+
+        let tree = try applied()
+        try git(tree.repo, "worktree", "add", "-q", tree.f.tmp.path("wt").path, "-b", "wt")
+        try refuses(tree, "worktree")
+    }
+
+    @Test("a repository the agent created stays once the user has used it")
+    func agentInit() throws {
+        func made() throws -> Fixture {
+            let f = try Fixture { try write("one\n", to: $0.appendingPathComponent("a.txt")) }
+            try git(f.work, "init", "-q")
+            try git(f.work, "symbolic-ref", "HEAD", "refs/heads/main")
+            #expect(try Applier(handle: f.handle).apply(paths: nil, includeGit: true).conflicts.isEmpty)
+            return f
+        }
+        let used = try made()
+        try commit(used.project, "a.txt", "mine\n")
+        let before = try everything(used.project)
+        let report = try Applier(handle: used.handle).undo(force: true)
+        #expect(report.gitKept == [".git"], "\(report.conflicts)")
+        #expect(try everything(used.project) == before)
+        try healthy(used.project)
+
+        let untouched = try made()
+        #expect(try Applier(handle: untouched.handle).undo().conflicts.isEmpty)
+        #expect(!exists(untouched.project.appendingPathComponent(".git/HEAD")))
+    }
+
+    @Test("an interrupted apply (journal only) still sees refs packed since")
+    func interrupted() throws {
+        let a = try applied()
+        try FileManager.default.removeItem(at: a.f.handle.rollbackRoot.appendingPathComponent("0001/manifest.json"))
+        try commit(a.repo, "b.txt", "mine\n")
+        try git(a.repo, "gc", "-q")
+        try refuses(a)
+        try healthy(a.repo)
+    }
+
+    @Test("old history expired and pruned since the apply: refs are not pointed back at it")
+    func pruned() throws {
+        let a = try applied(work: { try git($0, "commit", "-q", "--amend", "-m", "amended") })
+        try git(a.repo, "reflog", "expire", "--expire=now", "--all")
+        try git(a.repo, "prune", "--expire=now")
+        try refuses(a)
+        try healthy(a.repo)
+    }
+
+    @Test("an object the agent overwrote is put back")
+    func corruptedObject() throws {
+        let a = try applied(work: {
+            let blob = try git($0, "rev-parse", "HEAD:a.txt")
+            try commit($0, "a.txt", "agent\n")
+            let object = $0.appendingPathComponent(".git/objects/\(blob.prefix(2))/\(blob.dropFirst(2))")
+            try FileManager.default.removeItem(at: object)
+            try write("junk", to: object)
+        })
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty, "\(report.conflicts)")
+        try healthy(a.repo)
+    }
+
+    @Test("a submodule whose folder is named like a git directory is judged by its own files",
+          arguments: ["libs/logs", "libs/objects"])
+    func submodule(path: String) throws {
+        let source = try TempDir()
+        let library = source.path("library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try git(library, "init", "-q")
+        try commit(library, "lib.txt", "one\n")
+        func made() throws -> Applied {
+            try applied(prepare: {
+                try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, path)
+                try git($0, "commit", "-qm", "sub")
+            }, work: { try commit($0.appendingPathComponent(path), "lib.txt", "agent\n") })
+        }
+        let used = try made()
+        try commit(used.repo.appendingPathComponent(path), "more.txt", "mine\n")
+        try refuses(used, path)
+        try healthy(used.repo.appendingPathComponent(path))
+
+        let untouched = try made()
+        let report = try untouched.undo()
+        #expect(report.conflicts.isEmpty, "\(report.conflicts)")
+        #expect(try git(untouched.repo.appendingPathComponent(path), "log", "-1", "--format=%s") == "lib.txt one")
+    }
+
+    @Test("an apply from an older Mudroom has no record: judged against base/", arguments: [false, true])
+    func noRecord(used: Bool) throws {
+        let a = try applied()
+        try FileManager.default.removeItem(at: a.f.handle.rollbackRoot.appendingPathComponent("0001/git.json"))
+        if used {
+            try commit(a.repo, "b.txt", "mine\n")
+            try refuses(a)
+        } else {
+            let report = try a.undo()
+            #expect(report.conflicts.isEmpty, "\(report.conflicts)")
+            #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+        }
+        try healthy(a.repo)
+    }
+
+    #if !os(Windows)
+    @Test("a ref folder that can't be written: nothing is restored")
+    func unwritable() throws {
+        let a = try applied()
+        let heads = a.repo.appendingPathComponent(".git/refs/heads")
+        chmod(heads.path, 0o500)
+        defer { chmod(heads.path, 0o755) }
+        if access(heads.path, W_OK) == 0 { return }  // running as root
+        try refuses(a)
+    }
+    #endif
+
     @Test("the index is compared by what it stages, in every format git writes")
     func indexDigest() throws {
         let tmp = try TempDir()
@@ -216,10 +386,7 @@ struct UndoGitTests {
 
     @Test("an agent-chosen branch name never ends up in the suggested command")
     func unsafeBranchName() throws {
-        let a = try applied(work: {
-            try git($0, "checkout", "-qb", "x;id")
-            try commit($0, "a.txt", "agent\n")
-        })
+        let a = try applied(prepare: { try git($0, "checkout", "-qb", "x;id") })
         try commit(a.repo, "b.txt", "mine\n")
         let reason = try #require(try a.undo().conflicts.first?.reason)
         #expect(!reason.contains("git reset"), "\(reason)")
