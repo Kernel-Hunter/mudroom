@@ -454,6 +454,143 @@ struct UndoGitTests {
     }
     #endif
 
+    /// A library repository to add as a submodule.
+    func library(in tmp: TempDir, _ name: String) throws -> URL {
+        let url = tmp.path(name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try git(url, "init", "-q")
+        try commit(url, "lib.txt", "one\n")
+        return url
+    }
+
+    @Test("folders the apply deleted come back, repositories inside them too")
+    func deletedNestedRepository() throws {
+        let f = try Fixture {
+            let lib = $0.appendingPathComponent("vendor/lib")
+            try FileManager.default.createDirectory(at: lib, withIntermediateDirectories: true)
+            try git(lib, "init", "-q")
+            try commit(lib, "lib.txt", "one\n")
+        }
+        let lib = f.project.appendingPathComponent("vendor/lib")
+        let head = try git(lib, "rev-parse", "HEAD")
+        try FileManager.default.removeItem(at: f.work.appendingPathComponent("vendor"))
+        #expect(try Applier(handle: f.handle).apply(paths: nil, includeGit: true).conflicts.isEmpty)
+        let report = try Applier(handle: f.handle).undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try git(lib, "rev-parse", "HEAD") == head)
+        try healthy(lib)
+    }
+
+    @Test("a submodule the agent removed comes back")
+    func removedSubmodule() throws {
+        let tmp = try TempDir()
+        let source = try library(in: tmp, "library")
+        let a = try applied(prepare: {
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source.path, "deps/foo")
+            try git($0, "commit", "-qm", "sub")
+        }, work: {
+            try git($0, "rm", "-q", "deps/foo")
+            try git($0, "commit", "-qm", "drop")
+        })
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try read(a.repo.appendingPathComponent("deps/foo/lib.txt")) == "one\n")
+        #expect(exists(a.repo.appendingPathComponent(".gitmodules")))
+        #expect(try git(a.repo, "status", "--porcelain") == "")
+        try healthy(a.repo)
+    }
+
+    @Test("work committed in a submodule of a submodule blocks undo")
+    func nestedSubmodule() throws {
+        let tmp = try TempDir()
+        let inner = try library(in: tmp, "inner")
+        let outer = try library(in: tmp, "outer")
+        try git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.path, "in")
+        try git(outer, "commit", "-qm", "inner")
+        let a = try applied(prepare: {
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", outer.path, "out")
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+            try git($0, "commit", "-qm", "sub")
+            try git($0.appendingPathComponent("out/in"), "switch", "-qC", "work")
+        }, work: {
+            try write("agent\n", to: $0.appendingPathComponent("out/in/lib.txt"))
+            try git($0.appendingPathComponent("out/in"), "add", "lib.txt")
+        })
+        try git(a.repo.appendingPathComponent("out/in"), "commit", "-qm", "mine")
+        try refuses(a)
+    }
+
+    @Test("--force never goes past a file that was removed since the apply")
+    func removedSharedIndex() throws {
+        let a = try applied(prepare: { try git($0, "update-index", "--split-index") })
+        let dir = a.repo.appendingPathComponent(".git")
+        let shared = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("sharedindex.") }
+        #expect(!shared.isEmpty)
+        for name in shared { try FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
+        let report = try a.undo(force: true)
+        #expect(report.gitKept == [".git"], "\(report.conflicts)")
+    }
+
+    @Test("lines the agent added to alternates stay: a later branch may need them")
+    func appendedAlternates() throws {
+        let tmp = try TempDir()
+        let first = try library(in: tmp, "first")
+        let second = try library(in: tmp, "second")
+        try write("elsewhere\n", to: second.appendingPathComponent("x.txt"))
+        let blob = try git(second, "hash-object", "-w", "x.txt")
+        let one = first.appendingPathComponent(".git/objects").path + "\n"
+        let a = try applied(prepare: {
+            try write(one, to: $0.appendingPathComponent(".git/objects/info/alternates"))
+        }, work: {
+            try write(one + second.appendingPathComponent(".git/objects").path + "\n",
+                      to: $0.appendingPathComponent(".git/objects/info/alternates"))
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(blob),x.txt")
+            try git($0, "commit", "-qm", "borrowed")
+        })
+        try git(a.repo, "branch", "keep")
+        #expect(try a.undo().conflicts.isEmpty)
+        try git(a.repo, "cat-file", "-e", "keep:x.txt")
+    }
+
+    @Test("branches the agent renamed or turned into a folder of branches come back")
+    func branchesRearranged() throws {
+        let renamed = try applied(work: {
+            try git($0, "branch", "-m", "main", "trunk")
+            try commit($0, "a.txt", "agent\n")
+        })
+        let nested = try applied(prepare: { try git($0, "branch", "topic") }, work: {
+            try git($0, "branch", "-d", "topic")
+            try git($0, "branch", "topic/x")
+        })
+        for a in [renamed, nested] {
+            let report = try a.undo()
+            #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+            #expect(try git(a.repo, "rev-parse", "main") == a.base)
+            #expect(try git(a.repo, "symbolic-ref", "HEAD") == "refs/heads/main")
+            try healthy(a.repo)
+        }
+        #expect(try git(nested.repo, "rev-parse", "topic") == nested.base)
+    }
+
+    #if canImport(Darwin)
+    @Test("a HEAD that can't be replaced stops undo before the added branch goes")
+    func lockedHead() throws {
+        let a = try applied(work: {
+            try git($0, "switch", "-qc", "feature")
+            try commit($0, "a.txt", "agent\n")
+        })
+        let head = a.repo.appendingPathComponent(".git/HEAD")
+        #expect(chflags(head.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(head.path, 0) }
+        #expect(!(try a.undo()).conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.agent)
+        try healthy(a.repo)
+        #expect(chflags(head.path, 0) == 0)
+        #expect(try a.undo().conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+    }
+    #endif
+
     @Test("the index is compared by what it stages, in every format git writes")
     func indexDigest() throws {
         let tmp = try TempDir()

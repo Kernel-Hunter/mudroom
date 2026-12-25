@@ -930,6 +930,23 @@ public struct Applier {
             report.remaining = manifest.remaining.count
             return report
         }
+        // Folders the apply deleted come back first, parents first: what
+        // goes back into them, a repository's own .git included, needs them.
+        for index in manifest.entries.indices.filter({ !manifest.entries[$0].isUndone && manifest.entries[$0].prior.isDirectory })
+            .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
+            let entry = manifest.entries[index]
+            var cache: [String: String?] = [:]
+            guard unsafeAncestor(of: entry.path, cache: &cache) == nil,
+                  let current = try? FileNode.read(at: project.appendingPathComponent(entry.path)),
+                  !current.isDirectory, current == entry.applied || current == .absent else { continue }
+            do {
+                try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
+                updated.entries[index].undone = true
+                report.restored.append(entry.path)
+            } catch {
+                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
+            }
+        }
         // Git objects next, and only ever back in: the refs need them.
         for index in manifest.entries.indices.filter({ objects.contains(manifest.entries[$0].path) && !manifest.entries[$0].isUndone })
             .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
@@ -940,7 +957,9 @@ public struct Applier {
                     throw MudroomError.invalid("\(bad) in the project is not a plain directory")
                 }
                 let current = try FileNode.read(at: project.appendingPathComponent(entry.path))
+                // Not alternates: lines added there may be needed by now.
                 let overwritten = current == entry.applied && current != entry.prior && entry.prior.sha256 != nil
+                    && !entry.path.hasSuffix("objects/info/alternates")
                 if (current == .absent && entry.prior != .absent) || overwritten {
                     try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
                     report.restored.append(entry.path)
@@ -955,21 +974,21 @@ public struct Applier {
             try Self.writeManifest(updated, to: bundle)
             return report
         }
-        // `.git` before the project's files, and HEAD and refs before the rest
-        // of it, so a write that fails stops undo with as little done as can be.
-        func group(_ i: Int) -> Int {
-            guard let (_, rel) = GitUndo.split(manifest.entries[i].path) else { return 4 }
+        // Otherwise the apply is reversed step by step, except that refs
+        // which only change value go back first, then HEAD: if one can't be
+        // written, nothing it depends on has been removed yet.
+        func rank(_ i: Int) -> Int {
             let entry = manifest.entries[i]
-            if entry.prior.isDirectory { return 0 }
-            if entry.applied.isDirectory { return 3 }
-            return rel.hasSuffix("HEAD") || rel.hasSuffix("packed-refs") || "/\(rel)".contains("/refs/") ? 1 : 2
+            guard let (_, rel) = GitUndo.split(entry.path) else { return 3 }
+            let head = rel == "HEAD" || rel.hasSuffix("/HEAD")
+            var cache: [String: String?] = [:]
+            guard head || rel.hasSuffix("packed-refs") || "/\(rel)".contains("/refs/"), entry.prior.sha256 != nil,
+                  unsafeAncestor(of: entry.path, cache: &cache) == nil,
+                  (try? FileNode.read(at: project.appendingPathComponent(entry.path)))?.isDirectory == false else { return 2 }
+            return head ? 1 : 0
         }
-        let order = manifest.entries.indices.reversed().sorted { a, b in
-            let (x, y) = (group(a), group(b))
-            if x != y { return x < y }
-            // Folders coming back: parents first.
-            return x == 0 ? manifest.entries[a].path < manifest.entries[b].path : a > b
-        }
+        let ranks = manifest.entries.indices.map(rank)
+        let order = manifest.entries.indices.sorted { ranks[$0] != ranks[$1] ? ranks[$0] < ranks[$1] : $0 > $1 }
         var gitFailed = false
         for index in order where !updated.entries[index].isUndone && !gitFailed {
             let entry = manifest.entries[index]

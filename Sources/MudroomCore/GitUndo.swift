@@ -135,7 +135,7 @@ enum GitUndo {
         for (rel, _) in now where (rel == "HEAD" || rel.hasSuffix("/HEAD")) && kind(rel, roots: roots) == .head {
             guard let line = try? String(contentsOf: gitDir.appendingPathComponent(rel), encoding: .utf8),
                   line.hasPrefix("ref: ") else { continue }
-            let module = roots.first { rel.hasPrefix($0 + "/") }.map { $0 + "/" } ?? ""
+            let module = roots.filter { rel.hasPrefix($0 + "/") }.max { $0.count < $1.count }.map { $0 + "/" } ?? ""
             let ref = module + line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
             if written[ref] == nil && now[ref] != before[ref] {
                 problems.append(Problem(rel: ref, why: "changed after the apply", forceable: false))
@@ -161,7 +161,10 @@ enum GitUndo {
                     // An unknown file is left where it is by undo; locks and
                     // a changed history depth are not.
                     let unknown = kind == .index || (kind == .other && !rel.hasSuffix(".lock") && !rel.hasSuffix("shallow"))
-                    problems.append(Problem(rel: rel, why: "changed after the apply", forceable: !created && unknown))
+                    // Something git needs may be gone: never forced past.
+                    let gone = now[rel] == nil
+                    problems.append(Problem(rel: rel, why: gone ? "was removed since the apply" : "changed after the apply",
+                                            forceable: !created && !gone && unknown))
                 }
                 continue
             }
