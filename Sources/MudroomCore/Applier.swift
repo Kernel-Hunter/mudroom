@@ -955,7 +955,23 @@ public struct Applier {
             try Self.writeManifest(updated, to: bundle)
             return report
         }
-        for index in manifest.entries.indices.reversed() where !updated.entries[index].isUndone {
+        // `.git` before the project's files, and HEAD and refs before the rest
+        // of it, so a write that fails stops undo with as little done as can be.
+        func group(_ i: Int) -> Int {
+            guard let (_, rel) = GitUndo.split(manifest.entries[i].path) else { return 4 }
+            let entry = manifest.entries[i]
+            if entry.prior.isDirectory { return 0 }
+            if entry.applied.isDirectory { return 3 }
+            return rel.hasSuffix("HEAD") || rel.hasSuffix("packed-refs") || "/\(rel)".contains("/refs/") ? 1 : 2
+        }
+        let order = manifest.entries.indices.reversed().sorted { a, b in
+            let (x, y) = (group(a), group(b))
+            if x != y { return x < y }
+            // Folders coming back: parents first.
+            return x == 0 ? manifest.entries[a].path < manifest.entries[b].path : a > b
+        }
+        var gitFailed = false
+        for index in order where !updated.entries[index].isUndone && !gitFailed {
             let entry = manifest.entries[index]
             let inGit = Self.gitDirectory(of: entry.path) != nil
             if objects.contains(entry.path) { continue }
@@ -996,7 +1012,9 @@ public struct Applier {
                 updated.entries[index].undone = true
                 report.restored.append(entry.path)
             } catch {
-                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
+                gitFailed = Self.gitDirectory(of: entry.path) != nil
+                let stopped = gitFailed ? " (undo stopped here; fix this and run it again)" : ""
+                report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)" + stopped))
             }
         }
         for (path, mode) in dirModes.sorted(by: { $0.0 > $1.0 }) {

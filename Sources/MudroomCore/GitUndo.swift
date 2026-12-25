@@ -14,7 +14,7 @@ import Foundation
 /// - if HEAD, a ref the apply wrote, packed-refs, the index or an operation in
 ///   progress differs, or objects are gone, nothing at all is undone;
 /// - `--force` may replace a changed index, config or hook (a copy is saved),
-///   never HEAD or a ref;
+///   never HEAD, a ref or the branch HEAD names;
 /// - objects are never deleted; reflogs and scratch files that moved on stay;
 /// - a repository the apply created is removed only if nothing has touched it.
 enum GitUndo {
@@ -48,14 +48,17 @@ enum GitUndo {
         if parts.first == "worktrees", parts.count > 2 { parts.removeFirst(2) }
         guard let first = parts.first else { return .other }
         switch first {
-        case "objects": return parts == ["objects", "info", "alternates"] ? .setting : .object
+        case "objects": return .object  // alternates too: it only adds places to find them
         case "lfs": return parts.count > 1 && parts[1] == "objects" ? .object : .other
         case "logs", "COMMIT_EDITMSG", "ORIG_HEAD", "FETCH_HEAD": return .scratch
         case "refs": return .looseRef
         case "config", "config.worktree", "hooks", "info", "description": return .setting
         case "index": return parts.count == 1 ? .index : .other
         case "packed-refs", "reftable", "rebase-merge", "rebase-apply", "sequencer": return .head
-        default: return first == "HEAD" || first.hasSuffix("_HEAD") ? .head : .other
+        default:
+            // MERGE_HEAD, SQUASH_MSG, BISECT_LOG: something is in progress.
+            let busy = first.hasSuffix("_HEAD") || first.hasSuffix("_MSG") || first.hasPrefix("MERGE_") || first.hasPrefix("BISECT_")
+            return first == "HEAD" || busy ? .head : .other
         }
     }
 
@@ -68,7 +71,10 @@ enum GitUndo {
         let names = found.map { $0.replacingOccurrences(of: "\\", with: "/") }
         let roots = moduleRoots(gitDir, files: names)
         var listing: Listing = [:]
-        for rel in names where !rel.hasPrefix("fsmonitor--daemon") && !rel.hasSuffix(".DS_Store") {
+        for rel in names {
+            let name = rel.split(separator: "/").last ?? ""
+            // Not git's state; `.mudroom-` is a temp file a killed apply left.
+            if rel.hasPrefix("fsmonitor--daemon") || name == ".DS_Store" || name.hasPrefix(".mudroom-") { continue }
             let kind = kind(rel, roots: roots)
             if kind == .scratch { continue }
             let url = gitDir.appendingPathComponent(rel)
@@ -120,12 +126,25 @@ enum GitUndo {
         }
         let roots = moduleRoots(gitDir, files: Set(now.keys).union(before.keys))
         let written = Dictionary(grouping: entries.filter { split($0.path)?.dir == dir }, by: { split($0.path)!.rel })
-        // The apply made this repository, so undo would take HEAD away from it.
-        let created = written["HEAD"]?.contains { $0.prior == .absent } == true
+        // Repositories the apply made (the whole one, or a submodule's): undo
+        // would take HEAD away from them.
+        let made = ([""] + roots.map { $0 + "/" }).filter { written[$0 + "HEAD"]?.contains { $0.prior == .absent } == true }
         var problems: [Problem] = []
+        // Work committed on the branch HEAD names would be staged in reverse,
+        // whether or not the apply wrote that branch.
+        for (rel, _) in now where (rel == "HEAD" || rel.hasSuffix("/HEAD")) && kind(rel, roots: roots) == .head {
+            guard let line = try? String(contentsOf: gitDir.appendingPathComponent(rel), encoding: .utf8),
+                  line.hasPrefix("ref: ") else { continue }
+            let module = roots.first { rel.hasPrefix($0 + "/") }.map { $0 + "/" } ?? ""
+            let ref = module + line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            if written[ref] == nil && now[ref] != before[ref] {
+                problems.append(Problem(rel: ref, why: "changed after the apply", forceable: false))
+            }
+        }
         for rel in Set(now.keys).union(before.keys).union(written.keys).sorted() where !rel.isEmpty {
             let kind = kind(rel, roots: roots)
             let mine = written[rel] ?? []
+            let created = made.contains { rel.hasPrefix($0) }
             if kind == .object { mine.forEach { verdict.objects.insert($0.path) } }
             if kind == .scratch {
                 mine.forEach { verdict.scratch.insert($0.path) }
@@ -139,7 +158,10 @@ enum GitUndo {
                 } else if now[rel] != before[rel] && (created || (kind != .looseRef && kind != .setting)) {
                     // A branch the user made, or a config change, isn't
                     // touched by undo and can stay.
-                    problems.append(Problem(rel: rel, why: "changed after the apply", forceable: !created && kind == .index))
+                    // An unknown file is left where it is by undo; locks and
+                    // a changed history depth are not.
+                    let unknown = kind == .index || (kind == .other && !rel.hasSuffix(".lock") && !rel.hasSuffix("shallow"))
+                    problems.append(Problem(rel: rel, why: "changed after the apply", forceable: !created && unknown))
                 }
                 continue
             }

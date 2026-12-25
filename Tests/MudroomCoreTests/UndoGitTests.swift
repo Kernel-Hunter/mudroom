@@ -229,13 +229,105 @@ struct UndoGitTests {
         try git(a.repo, "merge", "-q", "--squash", "feature")
         try refuses(a, "squash merge")
         try git(a.repo, "commit", "-qm", "squashed")
-        let mine = try git(a.repo, "rev-parse", "HEAD")
-        #expect(try a.undo().gitKept == [".git"])
-        // Forced, only the index is replaced; the user's commit stays.
-        #expect(try a.undo(force: true).conflicts.isEmpty)
-        #expect(try git(a.repo, "rev-parse", "HEAD") == mine)
+        try refuses(a, "committed")
         try healthy(a.repo)
     }
+
+    @Test("work committed on the branch HEAD names blocks undo, even if the apply never wrote that branch")
+    func movedCurrentBranch() throws {
+        let merged = try applied(work: {
+            try git($0, "switch", "-qc", "feature")
+            try commit($0, "a.txt", "agent\n")
+        })
+        try git(merged.repo, "switch", "-q", "main")
+        try git(merged.repo, "merge", "-q", "--ff-only", "feature")
+        try refuses(merged, "merged into main")
+
+        for packed in [false, true] {
+            let added = try applied(prepare: { if packed { try git($0, "gc", "-q") } }, work: {
+                try write("agent\n", to: $0.appendingPathComponent("a.txt"))
+                try git($0, "add", "a.txt")
+            })
+            try git(added.repo, "commit", "-qm", "mine")
+            try refuses(added, "committed what the agent staged, packed=\(packed)")
+            try healthy(added.repo)
+        }
+    }
+
+    @Test("a submodule the agent added stays once the user has used it", arguments: ["stash", "branch", "tag"])
+    func addedSubmodule(use: String) throws {
+        let source = try TempDir()
+        let library = source.path("library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try git(library, "init", "-q")
+        try commit(library, "lib.txt", "one\n")
+        let a = try applied(work: {
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "foo")
+            try git($0, "commit", "-qm", "sub")
+        })
+        let module = a.repo.appendingPathComponent("foo")
+        if use == "stash" {
+            try write("mine\n", to: module.appendingPathComponent("lib.txt"))
+            try git(module, "stash")
+        } else {
+            try git(module, use, "mine")
+        }
+        try refuses(a, use)
+        try healthy(module)
+    }
+
+    @Test("an alternates file the apply added isn't removed: later refs may need it")
+    func alternates() throws {
+        let other = try TempDir()
+        let store = other.path("store")
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        try git(store, "init", "-q")
+        try write("elsewhere\n", to: store.appendingPathComponent("x.txt"))
+        let blob = try git(store, "hash-object", "-w", "x.txt")
+        let a = try applied(work: {
+            try write(store.appendingPathComponent(".git/objects").path + "\n",
+                      to: $0.appendingPathComponent(".git/objects/info/alternates"))
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(blob),x.txt")
+            try git($0, "commit", "-qm", "borrowed")
+        })
+        try git(a.repo, "branch", "keep")
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty, "\(report.conflicts)")
+        try git(a.repo, "fsck", "--full")
+        try git(a.repo, "cat-file", "-e", "keep:x.txt")
+    }
+
+    @Test("files git didn't make: Mudroom's own temp files are ignored, others need --force")
+    func strayFiles() throws {
+        let temp = try applied()
+        try write("x", to: temp.repo.appendingPathComponent(".git/.mudroom-1a2b3c4d"))
+        #expect(try temp.undo().conflicts.isEmpty)
+
+        let stray = try applied()
+        try write("x", to: stray.repo.appendingPathComponent(".git/gitk.cache"))
+        #expect(try stray.undo().gitKept == [".git"])
+        #expect(try stray.undo(force: true).conflicts.isEmpty)
+        #expect(try git(stray.repo, "rev-parse", "HEAD") == stray.base)
+    }
+
+    #if canImport(Darwin)
+    @Test("a ref that can't be replaced stops undo before anything else changes")
+    func lockedRef() throws {
+        let a = try applied()
+        let ref = a.repo.appendingPathComponent(".git/refs/heads/main")
+        #expect(chflags(ref.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(ref.path, 0) }
+        let before = try everything(a.repo)
+        let report = try a.undo()
+        #expect(!report.conflicts.isEmpty && report.restored.isEmpty, "\(report.restored)")
+        #expect(try everything(a.repo) == before)
+
+        #expect(chflags(ref.path, 0) == 0)
+        #expect(try a.undo().conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+        try healthy(a.repo)
+    }
+    #endif
 
     @Test("an operation left in progress, or a new worktree, blocks undo")
     func inProgress() throws {
