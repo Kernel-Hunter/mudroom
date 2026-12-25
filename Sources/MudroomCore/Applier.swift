@@ -674,6 +674,16 @@ public struct Applier {
         }
     }
 
+    /// Appends the lines of `old` that `file` doesn't have.
+    private static func addLines(of old: URL, to file: URL) throws {
+        var text = try String(contentsOf: file, encoding: .utf8)
+        let have = Set(text.split(whereSeparator: \.isNewline))
+        let missing = try String(contentsOf: old, encoding: .utf8).split(whereSeparator: \.isNewline).filter { !have.contains($0) }
+        guard !missing.isEmpty else { return }
+        if !text.hasSuffix("\n") { text += "\n" }
+        try Data((text + missing.joined(separator: "\n") + "\n").utf8).writeAtomically(to: file)
+    }
+
     private static func indexDigest(_ path: String, _ file: URL) -> String? {
         guard gitDirectory(of: path) != nil, (path as NSString).lastPathComponent == "index" else { return nil }
         return (try? Data(contentsOf: file)).flatMap(GitUndo.indexDigest)
@@ -948,6 +958,7 @@ public struct Applier {
             }
         }
         // Git objects next, and only ever back in: the refs need them.
+        let beforeObjects = report.conflicts.count
         for index in manifest.entries.indices.filter({ objects.contains(manifest.entries[$0].path) && !manifest.entries[$0].isUndone })
             .sorted(by: { manifest.entries[$0].path < manifest.entries[$1].path }) {
             let entry = manifest.entries[index]
@@ -957,19 +968,23 @@ public struct Applier {
                     throw MudroomError.invalid("\(bad) in the project is not a plain directory")
                 }
                 let current = try FileNode.read(at: project.appendingPathComponent(entry.path))
-                // Not alternates: lines added there may be needed by now.
+                // Not alternates: lines added there may be needed by now, so the
+                // old ones only go back alongside.
                 let overwritten = current == entry.applied && current != entry.prior && entry.prior.sha256 != nil
                     && !entry.path.hasSuffix("objects/info/alternates")
                 if (current == .absent && entry.prior != .absent) || overwritten {
                     try restore(entry, current: current, bundle: bundle, dirModes: &dirModes)
                     report.restored.append(entry.path)
                 }
+                if current == entry.applied, entry.path.hasSuffix("objects/info/alternates"), let backup = entry.backup {
+                    try Self.addLines(of: bundle.appendingPathComponent(backup), to: project.appendingPathComponent(entry.path))
+                }
                 updated.entries[index].undone = true
             } catch {
                 report.conflicts.append(PathIssue(path: entry.path, reason: "\(error)"))
             }
         }
-        if !report.conflicts.isEmpty {
+        if report.conflicts.count > beforeObjects {
             report.remaining = updated.remaining.count
             try Self.writeManifest(updated, to: bundle)
             return report

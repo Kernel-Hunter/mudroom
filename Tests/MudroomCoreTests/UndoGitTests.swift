@@ -552,6 +552,49 @@ struct UndoGitTests {
         try git(a.repo, "cat-file", "-e", "keep:x.txt")
     }
 
+    @Test("a folder that can't come back doesn't stop the other files")
+    func parentRenamed() throws {
+        let f = try Fixture {
+            try write("old\n", to: $0.appendingPathComponent("src/old/x.txt"))
+            try write("one\n", to: $0.appendingPathComponent("a.txt"))
+        }
+        try FileManager.default.removeItem(at: f.work.appendingPathComponent("src/old"))
+        try write("agent\n", to: f.work.appendingPathComponent("a.txt"))
+        #expect(try Applier(handle: f.handle).apply(paths: nil).conflicts.isEmpty)
+        try FileManager.default.moveItem(at: f.project.appendingPathComponent("src"),
+                                         to: f.project.appendingPathComponent("lib"))
+        let report = try Applier(handle: f.handle).undo()
+        #expect(!report.conflicts.isEmpty)
+        #expect(try read(f.project.appendingPathComponent("a.txt")) == "one\n")
+    }
+
+    @Test("an alternates path the agent replaced is kept alongside the old one")
+    func replacedAlternates() throws {
+        let tmp = try TempDir()
+        let first = try library(in: tmp, "first")
+        let second = try library(in: tmp, "second")
+        try write("first\n", to: first.appendingPathComponent("x.txt"))
+        try write("second\n", to: second.appendingPathComponent("y.txt"))
+        let x = try git(first, "hash-object", "-w", "x.txt"), y = try git(second, "hash-object", "-w", "y.txt")
+        let a = try applied(prepare: {
+            try write(first.appendingPathComponent(".git/objects").path + "\n",
+                      to: $0.appendingPathComponent(".git/objects/info/alternates"))
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(x),x.txt")
+            try git($0, "commit", "-qm", "first")
+        }, work: {
+            // The agent drops x and points at another store instead.
+            try git($0, "update-index", "--force-remove", "x.txt")
+            try write(second.appendingPathComponent(".git/objects").path + "\n",
+                      to: $0.appendingPathComponent(".git/objects/info/alternates"))
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(y),y.txt")
+            try git($0, "commit", "-qm", "second")
+        })
+        try git(a.repo, "branch", "keep")
+        #expect(try a.undo().conflicts.isEmpty)
+        try git(a.repo, "cat-file", "-e", "keep:y.txt")
+        try git(a.repo, "cat-file", "-e", "HEAD:x.txt")
+    }
+
     @Test("branches the agent renamed or turned into a folder of branches come back")
     func branchesRearranged() throws {
         let renamed = try applied(work: {
