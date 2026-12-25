@@ -27,7 +27,7 @@ agent is done you read the diff and choose what gets copied back.
 The Mac app and the VM sandbox need an Apple silicon Mac with macOS 26 or
 later. On Intel Macs, Linux and Windows, Mudroom is a command-line tool that
 uses Docker or Podman, which is weaker isolation on Linux than a VM. See
-[Install](../README.md#install).
+[Install](https://github.com/Kernel-Hunter/mudroom#install).
 
 ## Save your existing environments first
 
@@ -123,7 +123,7 @@ different lines and leaves real conflicts untouched.
 | `config secret set` | `mudroom keys set NAME`, for API keys |
 
 For a custom image, copy
-[the built-in Containerfile](../images/agent-base/Containerfile), add your
+[the built-in Containerfile](https://github.com/Kernel-Hunter/mudroom/blob/main/images/agent-base/Containerfile), add your
 lines above `USER node`, and keep the rest (the sandbox needs `node` and, for
 the firewall, `nftables`):
 
