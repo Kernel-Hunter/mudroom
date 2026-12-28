@@ -959,7 +959,7 @@ public struct Applier {
                       !current.isDirectory, current == entry.applied || current == .absent else { continue }
                 // A folder of branches taking the place of a branch waits
                 // until nothing can stop undo any more.
-                if !replacingRefs, current != .absent, let (_, rel) = GitUndo.split(entry.path), GitUndo.kind(rel) != .object {
+                if !replacingRefs, current != .absent, let (_, rel) = GitUndo.split(entry.path), "/\(rel)".contains("/refs/") {
                     continue
                 }
                 tried.insert(index)
@@ -972,9 +972,9 @@ public struct Applier {
                 }
             }
         }
-        func restoreFolderModes() {
+        func restoreFolderModes(keeping extra: UInt16 = 0) {
             for (path, mode) in dirModes.sorted(by: { $0.0 > $1.0 }) {
-                try? chmodOrThrow(project.appendingPathComponent(path), mode)
+                try? chmodOrThrow(project.appendingPathComponent(path), mode | extra)
             }
         }
         restoreFolders(replacingRefs: false)
@@ -1006,8 +1006,9 @@ public struct Applier {
         }
         // Anything missing inside a .git stops undo before refs move.
         if report.conflicts.contains(where: { Self.gitDirectory(of: $0.path) != nil }) {
-            // The next undo won't come back to these folders.
-            restoreFolderModes()
+            // The next undo won't come back to these folders, but it may
+            // have to write into them.
+            restoreFolderModes(keeping: 0o200)
             report.remaining = updated.remaining.count
             try Self.writeManifest(updated, to: bundle)
             return report
@@ -1095,7 +1096,8 @@ public struct Applier {
         }
         guard case .file = current, let old, FileManager.default.isReadableFile(atPath: old.path) else {
             throw MudroomError.invalid("the object folders it listed before the apply can't be merged back in, "
-                + "so no branch was moved. Make it a regular file that lists the old and the new folders, then run undo again")
+                + "so no branch was moved. Make it a regular file that lists the old and the new folders "
+                + "(or put back the file it used to link to), then run undo again")
         }
         try Self.addLines(of: old, to: target)
     }

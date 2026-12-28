@@ -717,6 +717,26 @@ struct UndoGitTests {
     }
     #endif
 
+    @Test("a submodule's .git folder that the agent turned into a file comes back in one run")
+    func absorbedSubmodule() throws {
+        let a = try applied(prepare: {
+            let sub = $0.appendingPathComponent("sub")
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try git(sub, "init", "-q")
+            try commit(sub, "s.txt", "sub\n")
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "./sub", "sub")
+            try git($0, "commit", "-qm", "submodule")
+        }, work: {
+            try git($0, "submodule", "--quiet", "absorbgitdirs")
+            try commit($0, "a.txt", "agent\n")
+        })
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+        try healthy(a.repo)
+        try healthy(a.repo.appendingPathComponent("sub"))
+    }
+
     @Test("branches the agent renamed or turned into a folder of branches come back")
     func branchesRearranged() throws {
         let renamed = try applied(work: {
