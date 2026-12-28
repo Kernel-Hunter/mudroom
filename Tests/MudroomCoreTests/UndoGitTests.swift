@@ -601,6 +601,142 @@ struct UndoGitTests {
         try git(a.repo, "cat-file", "-e", "HEAD:x.txt")
     }
 
+    /// `.git/objects/info/alternates` in `repo`.
+    func list(_ repo: URL) -> URL { repo.appendingPathComponent(".git/objects/info/alternates") }
+
+    /// Points alternates at `store` through a symlink to a file beside it.
+    func linkAlternates(_ repo: URL, to store: URL) throws {
+        try write(store.appendingPathComponent(".git/objects").path + "\n",
+                  to: repo.appendingPathComponent(".git/objects/info/list"))
+        try? FileManager.default.removeItem(at: list(repo))
+        try FileManager.default.createSymbolicLink(atPath: list(repo).path, withDestinationPath: "list")
+    }
+
+    /// Two other repositories, x.txt borrowed from the first before the
+    /// session, and an agent that swaps it for y.txt from the second.
+    func borrowing(old: @escaping (URL, URL) throws -> Void, new: @escaping (URL, URL) throws -> Void) throws -> (Applied, TempDir) {
+        let tmp = try TempDir()
+        let first = try library(in: tmp, "first")
+        let second = try library(in: tmp, "second")
+        try write("first\n", to: first.appendingPathComponent("x.txt"))
+        try write("second\n", to: second.appendingPathComponent("y.txt"))
+        let x = try git(first, "hash-object", "-w", "x.txt"), y = try git(second, "hash-object", "-w", "y.txt")
+        let a = try applied(prepare: {
+            try old($0, first)
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(x),x.txt")
+            try git($0, "commit", "-qm", "first")
+        }, work: {
+            try git($0, "update-index", "--force-remove", "x.txt")
+            try new($0, second)
+            try git($0, "update-index", "--add", "--cacheinfo", "100644,\(y),y.txt")
+            try git($0, "commit", "-qm", "second")
+        })
+        try git(a.repo, "branch", "keep")
+        return (a, tmp)
+    }
+
+    /// Undo went through, and both the old and the agent's commits still read.
+    func keptBoth(_ a: Applied) throws {
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+        try git(a.repo, "cat-file", "-e", "HEAD:x.txt")
+        try git(a.repo, "cat-file", "-e", "keep:y.txt")
+        try healthy(a.repo)
+    }
+
+    @Test("alternates lines ending in CR don't count as kept: git wouldn't read them")
+    func crlfAlternates() throws {
+        let (a, tmp) = try borrowing(old: {
+            try write($1.appendingPathComponent(".git/objects").path + "\n", to: list($0))
+        }, new: {
+            let first = try read(list($0)).dropLast()
+            try write("\(first)\r\n" + $1.appendingPathComponent(".git/objects").path + "\n", to: list($0))
+        })
+        defer { withExtendedLifetime(tmp) {} }  // the borrowed stores
+        try keptBoth(a)
+    }
+
+    #if !os(Windows)
+    @Test("an alternates file the agent turned into a symlink stops undo before any branch moves")
+    func symlinkedAlternates() throws {
+        let (a, tmp) = try borrowing(old: {
+            try write($1.appendingPathComponent(".git/objects").path + "\n", to: list($0))
+        }, new: { try linkAlternates($0, to: $1) })
+        defer { withExtendedLifetime(tmp) {} }  // the borrowed stores
+        let report = try a.undo()
+        #expect(!report.conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.agent)
+        // Still the agent's repository, as the apply left it.
+        try git(a.repo, "cat-file", "-e", "HEAD:y.txt")
+        // The way out: a regular file again.
+        let lines = try read(list(a.repo))
+        try FileManager.default.removeItem(at: list(a.repo))
+        try write(lines, to: list(a.repo))
+        try keptBoth(a)
+    }
+
+    @Test("alternates that was a symlink before the apply keeps the lines it pointed at")
+    func formerlySymlinkedAlternates() throws {
+        let (a, tmp) = try borrowing(old: { try linkAlternates($0, to: $1) }, new: {
+            try FileManager.default.removeItem(at: list($0))
+            try write($1.appendingPathComponent(".git/objects").path + "\n", to: list($0))
+        })
+        defer { withExtendedLifetime(tmp) {} }  // the borrowed stores
+        try keptBoth(a)
+    }
+
+    @Test("a stopped undo leaves branches as they were, and the retry restores folder modes")
+    func stoppedUndo() throws {
+        let tmp = try TempDir()
+        let store = try library(in: tmp, "store")
+        let a = try applied(prepare: {
+            try write(store.appendingPathComponent(".git/objects").path + "\n", to: list($0))
+            try git($0, "branch", "topic/x")
+            try write("secret\n", to: $0.appendingPathComponent("private/key.txt"))
+            #expect(chmod($0.appendingPathComponent("private").path, 0o700) == 0)
+        }, work: {
+            try git($0, "branch", "-qd", "topic/x")
+            try git($0, "switch", "-qc", "topic")
+            try commit($0, "a.txt", "agent\n")
+            try FileManager.default.removeItem(at: $0.appendingPathComponent("private"))
+            try linkAlternates($0, to: store)
+        })
+        #expect(!(try a.undo()).conflicts.isEmpty)
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.agent)
+        try healthy(a.repo)
+        let lines = try read(list(a.repo))
+        try FileManager.default.removeItem(at: list(a.repo))
+        try write(lines, to: list(a.repo))
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try git(a.repo, "rev-parse", "topic/x") == a.base)
+        let attributes = try FileManager.default.attributesOfItem(atPath: a.repo.appendingPathComponent("private").path)
+        #expect((attributes[.posixPermissions] as? Int) == 0o700)
+        try healthy(a.repo)
+    }
+    #endif
+
+    @Test("a submodule's .git folder that the agent turned into a file comes back in one run")
+    func absorbedSubmodule() throws {
+        let a = try applied(prepare: {
+            let sub = $0.appendingPathComponent("sub")
+            try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            try git(sub, "init", "-q")
+            try commit(sub, "s.txt", "sub\n")
+            try git($0, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "./sub", "sub")
+            try git($0, "commit", "-qm", "submodule")
+        }, work: {
+            try git($0, "submodule", "--quiet", "absorbgitdirs")
+            try commit($0, "a.txt", "agent\n")
+        })
+        let report = try a.undo()
+        #expect(report.conflicts.isEmpty && report.remaining == 0, "\(report.conflicts)")
+        #expect(try git(a.repo, "rev-parse", "HEAD") == a.base)
+        try healthy(a.repo)
+        try healthy(a.repo.appendingPathComponent("sub"))
+    }
+
     @Test("branches the agent renamed or turned into a folder of branches come back")
     func branchesRearranged() throws {
         let renamed = try applied(work: {
