@@ -6,6 +6,42 @@
     <description>Updates for Mudroom.app. Made by scripts/appcast.sh; edit nothing by hand, the signature covers the whole file.</description>
     <language>en</language>
     <item>
+      <title>Mudroom 0.7.4</title>
+      <pubDate>Mon, 28 Dec 2026 15:24:23 GMT</pubDate>
+      <sparkle:version>197</sparkle:version>
+      <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:fullReleaseNotesLink>https://github.com/Kernel-Hunter/mudroom/releases/tag/v0.7.4</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[This release fixes `mudroom undo` after `mudroom apply --include-git`, which could break your git repository.
+
+**Who is affected:** anyone who used `apply --include-git` and then `undo`, on any version from 0.1.0 to 0.7.3. If you never used `--include-git`, this bug doesn't affect you.
+
+**What could go wrong:** `undo` rolled `.git` back one file at a time. If you had made a commit or a branch, or even run `git status`, between the apply and the undo, refs or the index could end up pointing at deleted objects. `undo --force` could also drop commits made after the apply.
+
+**What to do**
+
+1. Update to 0.7.4 before you run `undo` again (`mudroom update`, or Check for Updates in the app).
+2. If you already ran `undo` on such an apply, check the repository with `git fsck --full`.
+3. If that reports missing objects, or git can't read HEAD: updating does not repair the repository by itself. Don't prune or delete the Mudroom session. Find its id with `mudroom list`, then copy the objects the session still has back into your repository, run from the repository root:
+
+   ```
+   cp -Rn "$HOME/Library/Application Support/Mudroom/sessions/<id>/work/.git/objects/." .git/objects/
+   ```
+
+   On Linux the sessions are in `~/.local/share/mudroom`, on Windows in `%LOCALAPPDATA%\Mudroom`. Copy without replacing files that already exist. Then run `git fsck --full` again.
+4. If only the index is damaged (`git status` fails but your history is fine), `mudroom undo --force` in 0.7.4 may restore it.
+
+**What changed**
+
+- `undo` now compares each `.git` with how it was before the apply, before it writes anything. It never deletes git objects. If HEAD, a branch the apply changed, the index or an operation in progress has changed since, it undoes nothing and tells you why (#24).
+- It also no longer moves a branch unless the old `objects/info/alternates` lines are still readable by git (#25).
+- One limit: in split index or SHA-256 repositories, `git status` can make `undo` ask for `--force`.
+
+**Full changelog:** https://github.com/Kernel-Hunter/mudroom/compare/v0.7.3...v0.7.4]]></description>
+      <enclosure url="https://github.com/Kernel-Hunter/mudroom/releases/download/v0.7.4/Mudroom-0.7.4.zip" length="4811728" type="application/octet-stream" sparkle:edSignature="n4LoFCwsL9WXPh7/ltR1ZTOngU/f23PqIjWT9oEVoQIKGgnAFdHx6644NXD9RohCtuvagrvmhRHiQ1qRNmhoCA=="/>
+    </item>
+    <item>
       <title>Mudroom 0.7.3</title>
       <pubDate>Tue, 22 Dec 2026 17:10:51 GMT</pubDate>
       <sparkle:version>187</sparkle:version>
@@ -82,6 +118,6 @@
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 3TuztXuLmwlOgBzRl/Kf2jf3M3EDx6E8NKZM3HPLOzokPBMQM99lVb5mj9mRmm0emhYSX13OGAIL0Fy0AncEDg==
-length: 5969
+edSignature: /j8H+XyAfy7ONr4yja30PvcEhOOfWh8hucS6Wum7v948jGMLBB6uIJ6JGr5DJMeqEmdF2kVhPIWmjpyinfQwBA==
+length: 8893
 -->
