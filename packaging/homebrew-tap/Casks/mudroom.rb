@@ -1,6 +1,6 @@
 cask "mudroom" do
-  version "0.7.3"
-  sha256 "c5923b8818f294ece5f0285eeb5b4017def8fb2203afad4ce73156071a7c42eb"
+  version "0.7.4"
+  sha256 "1f4b9c367396f466a86767848d7018e9490cad6af8dcf2b004f88b09a2f757cf"
 
   url "https://github.com/Kernel-Hunter/mudroom/releases/download/v#{version}/Mudroom-#{version}.zip"
   name "Mudroom"
